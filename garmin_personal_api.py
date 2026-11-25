@@ -16,7 +16,7 @@
 
 """
 garmin_personal_api.py — acceso a tus datos con la API PERSONAL oficial de
-Garmin Connect (clave API que creás en
+Garmin Connect (clave API que creas en
 https://connect.garmin.com/app/settings/personalApiToken).
 
 Cómo funciona (documentación de Garmin):
@@ -27,7 +27,7 @@ Cómo funciona (documentación de Garmin):
      ellos el archivo original .FIT de cada actividad.
 
 La clave se guarda en data/garmin_api_key.bin CIFRADA con tu usuario de
-Windows (DPAPI): copiada a otra computadora u otro usuario no sirve.
+Windows (DPAPI): copiada a otro ordenador u otro usuario no sirve.
 El token se guarda solo en memoria.
 """
 
@@ -133,7 +133,7 @@ def _request_token(key):
     if resp.status_code in (401, 403):
         raise PersonalApiError(
             "Garmin rechazó la clave API (¿está completa, vencida o borrada?). "
-            "Creá una nueva en Garmin Connect → Configuración → Clave de API personal."
+            "Crea una nueva en Garmin Connect → Configuración → Clave de API personal."
         )
     if not resp.ok:
         raise PersonalApiError(f"Garmin respondió {resp.status_code} al pedir el token.")
@@ -172,7 +172,7 @@ def save_key(key):
     global _token, _token_exp
     key = (key or "").strip()
     if len(key) < 20:
-        raise PersonalApiError("Esa clave parece incompleta. Copiala entera desde Garmin Connect.")
+        raise PersonalApiError("Esa clave parece incompleta. Cópiala entera desde Garmin Connect.")
     with _lock:
         token, exp = _request_token(key)
         KEY_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -228,8 +228,8 @@ def download_original(activity_id):
             (f"La actividad {activity_id}" + (f" («{name}»)" if name else ""))
             + " no es de tu cuenta de Garmin: es de otra persona o de otra cuenta tuya. "
             "Con la clave API solo se pueden bajar las actividades de la cuenta que creó la clave. "
-            "Si es de otra cuenta, pedí que exporten el original (⚙ → Exportar original) "
-            "y arrastrá el .zip al recuadro."
+            "Si es de otra cuenta, pide que exporten el original (⚙ → Exportar original) "
+            "y arrastra el .zip al recuadro."
         )
     if not resp.ok or not resp.content:
         raise PersonalApiError(f"Garmin respondió {resp.status_code} al bajar la actividad {activity_id}.")

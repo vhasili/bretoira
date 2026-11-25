@@ -18,7 +18,7 @@
 analysis.py — métricas derivadas de una sesión de entrenamiento a partir
 de los mensajes ya parseados de un .fit (ver app.py: parse_fit).
 
-Todo lo que hay acá se calcula con los datos de UNA sola actividad.
+Todo lo que hay aquí se calcula con los datos de UNA sola actividad.
 Las comparaciones entre sesiones (historial, PMC) están en db.py + app.py.
 """
 
@@ -230,8 +230,8 @@ DEFAULT_POWER_WINDOW_DAYS = 42
 
 def _sessions_in_window(sessions, end, window_days):
     """Sesiones con fecha en (end - window_days, end]. Así la curva refleja
-    la potencia que tenés AHORA (adaptación reciente) y no tus mejores marcas
-    de siempre: si dejás de entrenar una capacidad, la curva baja."""
+    la potencia que tienes AHORA (adaptación reciente) y no tus mejores marcas
+    de siempre: si dejas de entrenar una capacidad, la curva baja."""
     if end is None:
         return list(sessions)
     start = end - timedelta(days=window_days)
@@ -757,7 +757,7 @@ def compute_training_load(sessions, until=None):
 
       ctl       Forma / fitness: media exponencial del TSS diario (42 días).
       atl       Fatiga: media exponencial del TSS diario (7 días).
-      tsb       Frescura con la que llegás a ese día = CTL - ATL del día anterior.
+      tsb       Frescura con la que llegas a ese día = CTL - ATL del día anterior.
       acwr      Relación carga aguda : crónica = ATL / CTL. 0,8-1,3 zona
                 óptima; >1,5 subida brusca de carga (más riesgo de lesión).
       ramp      Cuánto subió la CTL en los últimos 7 días (puntos/semana).
@@ -782,7 +782,7 @@ def compute_training_load(sessions, until=None):
     day = start
     while day <= end:
         tss = daily.get(day, 0.0)
-        tsb = ctl - atl  # frescura con la que llegás a este día
+        tsb = ctl - atl  # frescura con la que llegas a este día
         ctl += (tss - ctl) / 42
         atl += (tss - atl) / 7
         history_ctl.append(ctl)
@@ -829,13 +829,13 @@ def describe_load(point):
     # redondeo "de toda la vida" (10,5 -> 11), igual que en la interfaz
     tsb = math.floor(point["tsb"] + 0.5)
     if tsb > 15:
-        out.append(f"Frescura (TSB) {tsb:+.0f}: muy descansado; si dura muchos días, empezás a perder forma.")
+        out.append(f"Frescura (TSB) {tsb:+.0f}: muy descansado; si dura muchos días, empiezas a perder forma.")
     elif tsb > 5:
         out.append(f"Frescura (TSB) {tsb:+.0f}: descansado, buen momento para una sesión exigente o una carrera.")
     elif tsb >= -10:
         out.append(f"Frescura (TSB) {tsb:+.0f}: equilibrio entre carga y recuperación.")
     elif tsb >= -30:
-        out.append(f"Frescura (TSB) {tsb:+.0f}: cargado, zona típica de entrenamiento productivo; vigilá el descanso.")
+        out.append(f"Frescura (TSB) {tsb:+.0f}: cargado, zona típica de entrenamiento productivo; vigila el descanso.")
     else:
         out.append(f"Frescura (TSB) {tsb:+.0f}: fatiga acumulada alta; conviene bajar la carga unos días.")
     acwr = point.get("acwr")
@@ -858,7 +858,7 @@ def describe_load(point):
             out.append(f"Rampa {ramp:+.1f} puntos de forma (CTL) en 7 días: la forma se mantiene o baja.")
     mono = point.get("monotony")
     if mono is not None and mono > 2:
-        out.append(f"Monotonía {mono:.1f}: semana muy repetitiva, sin días suaves; alterná días duros y fáciles.")
+        out.append(f"Monotonía {mono:.1f}: semana muy repetitiva, sin días suaves; alterna días duros y fáciles.")
     return out
 
 

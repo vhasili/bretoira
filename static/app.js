@@ -89,7 +89,7 @@ dropzone.addEventListener("drop", (e) => {
 function selectFiles(files) {
   const valid = files.filter(f => /\.(fit|zip)$/i.test(f.name));
   if (!valid.length) {
-    showError("Por favor elegí archivos .fit o los .zip que baja Garmin Connect");
+    showError("Por favor elige archivos .fit o los .zip que baja Garmin Connect");
     return;
   }
   errorBox.classList.add("hidden");
@@ -176,7 +176,7 @@ analyzeBtn.addEventListener("click", async () => {
 /* ---------------- Importar desde enlace de Garmin Connect ----------------
    Garmin pide iniciar sesión para bajar el .fit, y Bretoira no maneja tu
    contraseña. Abrimos la descarga en una pestaña nueva de TU navegador (donde
-   ya tenés Garmin abierto); el .zip queda en Descargas y el servidor local lo
+   ya tienes Garmin abierto); el .zip queda en Descargas y el servidor local lo
    detecta y lo analiza solo. */
 let garminPollTimer = null;
 
@@ -214,13 +214,13 @@ $("#garminLinkBtn").addEventListener("click", async () => {
   statusEl.innerHTML = `⏳ Se abrió la descarga de la actividad <strong>${info.activity_id}</strong> en una pestaña nueva.
     Si Garmin te pide iniciar sesión, hacelo ahí y la descarga empieza sola.
     Esperando el archivo en <code>${info.downloads_dir}</code>…
-    <br>Si no se abre, <a href="${info.download_url}" target="_blank" rel="noopener">hacé clic acá para descargarlo</a>.`;
+    <br>Si no se abre, <a href="${info.download_url}" target="_blank" rel="noopener">haz clic aquí para descargarlo</a>.`;
 
   const startedAt = Date.now();
   garminPollTimer = setInterval(async () => {
     if (Date.now() - startedAt > 5 * 60 * 1000) {
       clearInterval(garminPollTimer); garminPollTimer = null;
-      statusEl.innerHTML = `No encontré el archivo en Descargas después de 5 minutos. Si lo bajaste a otra carpeta, arrastrá el .zip al recuadro de arriba.`;
+      statusEl.innerHTML = `No encontré el archivo en Descargas después de 5 minutos. Si lo bajaste a otra carpeta, arrastra el .zip al recuadro de arriba.`;
       return;
     }
     try {
@@ -251,7 +251,7 @@ function renderGarminAccount(st) {
   const show = (id, on) => $(id).classList.toggle("hidden", !on);
   if (!st.library_installed && !st.api_key_configured) {
     $("#garminAccountState").textContent = "no disponible";
-    $("#garminAccountMsg").textContent = "Falta la librería 'garminconnect': cerrá Bretoira y abrilo de nuevo con iniciar.bat.";
+    $("#garminAccountMsg").textContent = "Falta la librería 'garminconnect': cierra Bretoira y ábrelo de nuevo con iniciar.bat.";
     show("#garminLoginForm", false); show("#garminMfaForm", false); show("#garminConnectedBox", false);
     return;
   }
@@ -809,11 +809,11 @@ function renderPowerCurve(data) {
     cpBox.innerHTML = `Potencia Crítica (CP) de <strong>esta sesión</strong>: <strong>${fmtNum(s.cp_estimate_w, 0)} W</strong>
       · W' (reserva anaeróbica): <strong>${fmtNum(s.w_prime_kj, 1)} kJ</strong>
       ${s.cp_r_squared != null ? `· ajuste R²=${fmtNum(s.cp_r_squared, 2)}` : ""}
-      <br><span class="small muted">Calculado con el modelo de 2 parámetros (CP = pendiente de trabajo vs. tiempo, entre 2 y 20 min de esta actividad). Guardá varias sesiones y mirá la pestaña Historial para una estimación de CP más robusta, calculada con tus sesiones de las últimas semanas.</span>`;
+      <br><span class="small muted">Calculado con el modelo de 2 parámetros (CP = pendiente de trabajo vs. tiempo, entre 2 y 20 min de esta actividad). Guarda varias sesiones y mira la pestaña Historial para una estimación de CP más robusta, calculada con tus sesiones de las últimas semanas.</span>`;
   } else {
     cpBox.classList.add("warn");
     cpBox.innerHTML = `No hay suficientes esfuerzos entre 2 y 20 minutos en esta sesión para estimar la Potencia Crítica (CP).
-      <br><span class="small">Guardá esta sesión en tu <strong>Historial</strong>: ahí la CP se calcula combinando tus sesiones de las últimas semanas (ventana configurable), no solo esta.</span>`;
+      <br><span class="small">Guarda esta sesión en tu <strong>Historial</strong>: ahí la CP se calcula combinando tus sesiones de las últimas semanas (ventana configurable), no solo esta.</span>`;
   }
 
   const records = (hist.session_vs_best || []).filter(p => p.is_new_record && p.previous_best_watts != null);
@@ -1151,7 +1151,7 @@ function renderCriticalPowerHistory(cp) {
       · ajuste R²=${fmtNum(cp.current.r_squared, 2)}`;
   } else {
     box.classList.add("warn");
-    box.innerHTML = `No hay suficientes datos combinados entre 2 y 20 minutos en los últimos ${cp.window_days} días para estimar la Potencia Crítica. Guardá sesiones con esfuerzos en ese rango de duración (series, tempo, contrarreloj) para que se pueda calcular.`;
+    box.innerHTML = `No hay suficientes datos combinados entre 2 y 20 minutos en los últimos ${cp.window_days} días para estimar la Potencia Crítica. Guarda sesiones con esfuerzos en ese rango de duración (series, tempo, contrarreloj) para que se pueda calcular.`;
   }
 
   historyCharts.cpEvolution = new Chart($("#cpEvolutionChart"), {
@@ -1353,7 +1353,7 @@ $("#aiPromptCopyBtn").addEventListener("click", async () => {
 
 $("#aiPromptCurrentBtn").addEventListener("click", () => {
   if (!currentData || !currentData.ai_prompt) {
-    showError("Analizá un archivo (o abrí una sesión guardada) para generar su prompt.");
+    showError("Analiza un archivo (o abre una sesión guardada) para generar su prompt.");
     return;
   }
   showAiPrompt(currentData.ai_prompt, "Prompt de esta sesión para tu entrenador IA");
@@ -1437,7 +1437,7 @@ function renderLoadPanel(load) {
   if (!t) {
     $("#loadCards").innerHTML = "";
     $("#loadDescription").innerHTML = "";
-    $("#loadNote").textContent = "Todavía no hay TSS calculado en tus sesiones: tocá «Recalcular carga (TSS)».";
+    $("#loadNote").textContent = "Todavía no hay TSS calculado en tus sesiones: pulsa «Recalcular carga (TSS)».";
     return;
   }
   $("#loadPanelDate").textContent = `(hoy, ${t.date})`;
@@ -1670,7 +1670,7 @@ function renderHistoryCharts(sessions, pmc) {
 
   if (pmc.length === 0) {
     $("#pmcChart").parentElement.querySelector("h4").textContent +=
-      " (necesita el TSS estimado — configurá tu FTP o tu FC máxima/reposo arriba)";
+      " (necesita el TSS estimado — configura tu FTP o tu FC máxima/reposo arriba)";
   }
 }
 
@@ -1717,7 +1717,7 @@ $("#goalSaveBtn").addEventListener("click", async () => {
     plan_days_per_week: $("#planDaysPerWeek").value || null,
     plan_long_run_day: $("#planLongRunDay").value || "6",
   };
-  if (!payload.goal_race_type) { showError("Elegí el tipo de carrera para proponer la semana."); return; }
+  if (!payload.goal_race_type) { showError("Elige el tipo de carrera para proponer la semana."); return; }
   await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
   planVariants = {};
   savePlanVariants();
@@ -1766,7 +1766,7 @@ function renderPlan(plan) {
     ["Km objetivo", fmtNum(w.target_km, 0)],
     ["Km planificados", fmtNum(w.planned_km, 0)],
     ["TSS de la semana", fmtNum(w.planned_tss, 0)],
-    ["Días que corrés", w.run_days],
+    ["Días que corres", w.run_days],
     ["Tu CP", a.cp_w ? `${a.cp_w} W` : "-"],
     ["Km/semana (4 sem.)", fmtNum(a.weekly_km_avg, 0)],
     ["Frescura hoy", l.tsb != null ? fmtSigned(l.tsb) : "-"],
@@ -1779,8 +1779,8 @@ function renderPlan(plan) {
   }</tbody></table>`;
 
   $("#planGarminNote").textContent = plan.garmin_upload_available
-    ? "Si te gusta una sesión, mandala a tu calendario de Garmin con su botón: se crea el entrenamiento y aparece ese día en el reloj."
-    : "Para mandar sesiones a tu calendario de Garmin conectá tu cuenta con correo y contraseña (Opción 2, arriba): la clave API personal de Garmin solo permite leer datos.";
+    ? "Si te gusta una sesión, mándala a tu calendario de Garmin con su botón: se crea el entrenamiento y aparece ese día en el reloj."
+    : "Para mandar sesiones a tu calendario de Garmin conecta tu cuenta con correo y contraseña (Opción 2, arriba): la clave API personal de Garmin solo permite leer datos.";
   $("#planDisclaimer").textContent = plan.disclaimer || "";
 
   $("#planDays").innerHTML = plan.days.map(d => dayCard(d, plan)).join("");
@@ -1876,7 +1876,7 @@ function dayCard(d, plan) {
       <p class="day-why small">${escHtml(d.why)}</p>
       <div class="day-actions">
         ${d.can_regenerate ? `<button class="btn-secondary day-other" data-date="${d.date}">↻ Otra propuesta</button>` : ""}
-        <button class="btn-secondary day-garmin" data-date="${d.date}" ${plan.garmin_upload_available ? "" : "disabled title=\"Conectá tu cuenta de Garmin con correo y contraseña\""}>⌚ Enviar a Garmin</button>
+        <button class="btn-secondary day-garmin" data-date="${d.date}" ${plan.garmin_upload_available ? "" : "disabled title=\"Conecta tu cuenta de Garmin con correo y contraseña\""}>⌚ Enviar a Garmin</button>
         <span class="day-status small"></span>
       </div>`}
   </article>`;

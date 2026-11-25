@@ -71,7 +71,7 @@ def _activity_id(source_file):
 
 
 def has_local_original(session):
-    """¿Está el archivo original de la sesión en esta computadora?"""
+    """¿Está el archivo original de la sesión en este ordenador?"""
     source = session.get("source_file") or ""
     aid = _activity_id(source)
     paths = [ORIGINALS_DIR / _safe_name(source), SESIONES_DIR / f"{Path(source).stem}.json"]
@@ -115,7 +115,7 @@ def load_full_result(session, parse_upload, download_from_garmin=None):
     raise ValueError(
         "No encontré el archivo original de esta sesión: no hay copia en Bretoira, Garmin no la "
         "deja bajar con tu clave (¿es de otra cuenta de Garmin?) y no hay JSON exportado. "
-        "Volvé a subir su .fit o .zip una vez (podés subir varios juntos): la sesión no se "
+        "Vuelve a subir su .fit o .zip una vez (puedes subir varios juntos): la sesión no se "
         "duplica y el original queda guardado para poder verla."
     )
 

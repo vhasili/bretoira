@@ -26,7 +26,7 @@ Dos usos:
      baja las CARRERAS de los últimos HISTORY_DAYS días (6 meses) que falten.
   2. "Buscar actividades que faltan": recorre TODO tu historial de Garmin
      (lo mismo que ves en connect.garmin.com/app/activity), devuelve las que
-     no están en Bretoira y bajás las que elijas.
+     no están en Bretoira y bajas las que elijas.
 
 Cada actividad nueva se procesa de la más vieja a la más nueva (así la curva de
 potencia y la CP de cada sesión se calculan con las anteriores): se baja el
@@ -91,10 +91,10 @@ def _list_page(start, limit, start_date=None, end_date=None):
         return resp.json() or []
     if conn == "password":
         page = garmin_client.list_activities(start, limit)
-        if start_date:  # este método no filtra por fecha: cortamos acá
+        if start_date:  # este método no filtra por fecha: cortamos aquí
             page = [a for a in page if (a.get("startTimeLocal") or "")[:10] >= start_date]
         return page
-    raise SyncError("No hay ninguna conexión con Garmin (guardá tu clave API o conectá tu cuenta).")
+    raise SyncError("No hay ninguna conexión con Garmin (guarda tu clave API o conecta tu cuenta).")
 
 
 def _download(activity_id):

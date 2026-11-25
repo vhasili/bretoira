@@ -20,12 +20,12 @@ archivo original (.fit) de una actividad a partir de su enlace.
 
 Tu contraseña se usa UNA sola vez para iniciar sesión y NO se guarda en
 ningún lado. Lo que queda guardado es el "token" de sesión que entrega Garmin
-(como cuando marcás "recordarme" en la web), en
+(como cuando marcas "recordarme" en la web), en
 fit_viewer/data/garmin_tokens/garmin_tokens.json. Dura meses y se renueva
-solo; si lo borrás (botón "Desconectar"), hay que volver a iniciar sesión.
+solo; si lo borras (botón "Desconectar"), hay que volver a iniciar sesión.
 
 Usa la librería no oficial 'garminconnect'. Garmin puede cambiar su sistema
-de login en cualquier momento y romperla; en ese caso actualizala con
+de login en cualquier momento y romperla; en ese caso actualízala con
     python -m pip install -U garminconnect
 """
 
@@ -58,16 +58,16 @@ _pending_mfa = None     # (Garmin, estado) mientras se espera el código de veri
 def _require_library():
     if Garmin is None:
         raise GarminError(
-            "Falta la librería 'garminconnect'. Cerrá Bretoira y volvé a abrirlo "
+            "Falta la librería 'garminconnect'. Cierra Bretoira y vuelve a abrirlo "
             "con iniciar.bat para que se instale."
         )
 
 
 def _friendly(e):
     if isinstance(e, GarminConnectTooManyRequestsError):
-        return GarminError("Garmin bloqueó temporalmente los intentos de inicio de sesión. Esperá unos minutos y probá de nuevo.")
+        return GarminError("Garmin bloqueó temporalmente los intentos de inicio de sesión. Espera unos minutos y prueba de nuevo.")
     if isinstance(e, GarminConnectAuthenticationError):
-        return GarminError("Garmin rechazó el inicio de sesión: revisá el correo y la contraseña (o el código de verificación).")
+        return GarminError("Garmin rechazó el inicio de sesión: revisa el correo y la contraseña (o el código de verificación).")
     return GarminError(f"No se pudo conectar con Garmin: {e}")
 
 
@@ -109,7 +109,7 @@ def login(email, password):
     global _client, _pending_mfa
     _require_library()
     if not email or not password:
-        raise GarminError("Ingresá el correo y la contraseña de Garmin Connect.")
+        raise GarminError("Introduce el correo y la contraseña de Garmin Connect.")
     with _lock:
         _pending_mfa = None
         client = Garmin(email, password, return_on_mfa=True)
@@ -126,7 +126,7 @@ def login(email, password):
             raise _friendly(e) from e
         _client = None
         if _client_from_saved_tokens() is None:
-            raise GarminError("Se inició sesión pero no se pudo recuperar el perfil de Garmin. Probá de nuevo.")
+            raise GarminError("Se inició sesión pero no se pudo recuperar el perfil de Garmin. Prueba de nuevo.")
         return "ok"
 
 
@@ -134,7 +134,7 @@ def submit_mfa(code):
     global _client, _pending_mfa
     with _lock:
         if _pending_mfa is None:
-            raise GarminError("No hay ningún inicio de sesión esperando código. Volvé a ingresar tu correo y contraseña.")
+            raise GarminError("No hay ningún inicio de sesión esperando código. Vuelve a ingresar tu correo y contraseña.")
         client, state = _pending_mfa
         try:
             client.resume_login(state, (code or "").strip())

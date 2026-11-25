@@ -18,9 +18,9 @@
 training_plan.py — propuesta de entrenamiento para los próximos 7 días.
 
 Combina:
-  * tu objetivo: tipo de carrera, distancia, fecha y tiempo que querés hacer,
+  * tu objetivo: tipo de carrera, distancia, fecha y tiempo que quieres hacer,
   * tu nivel actual: Potencia Crítica (CP) de las últimas semanas y tu
-    relación ritmo/potencia (cuántos m/s sacás por vatio, de tus sesiones),
+    relación ritmo/potencia (cuántos m/s sacas por vatio, de tus sesiones),
   * tu estado de carga: forma (CTL), fatiga (ATL), frescura (TSB), ACWR y
     volumen de las últimas 4 semanas.
 
@@ -33,7 +33,7 @@ Las sesiones varían: cada día tiene un número de "variante" y con otra
 variante sale otra propuesta del mismo tipo.
 
 Es una propuesta orientativa generada por reglas, no reemplaza a un
-entrenador: escuchá a tu cuerpo y ajustá si algo no encaja.
+entrenador: escucha a tu cuerpo y ajusta si algo no encaja.
 """
 
 import random
@@ -249,7 +249,7 @@ class Builder:
         return {"type": "repeat", "times": int(n), "steps": steps, "note": note}
 
     def warmup(self, minutes=12, strides=0):
-        out = [self.step("warmup", "easy", minutes, note="Empezá muy suave y subí de a poco.")]
+        out = [self.step("warmup", "easy", minutes, note="Empieza muy suave y sube de a poco.")]
         if strides:
             out.append(self.repeat(strides, [
                 self.step("interval", "speed", 0.33, note="Aceleración progresiva y relajada (20 s)."),
@@ -258,7 +258,7 @@ class Builder:
         return out
 
     def cooldown(self, minutes=10):
-        return [self.step("cooldown", "rec", minutes, note="Soltá, respirá y estirá al terminar.")]
+        return [self.step("cooldown", "rec", minutes, note="Suelta, respira y estira al terminar.")]
 
 
 def flatten(steps):
@@ -299,7 +299,7 @@ def q_pyramid(b, rnd, scale):
     for m in blocks:
         main.append(b.step("interval", "vo2", m, note=f"{m} min fuerte, constante."))
         main.append(b.step("recovery", "rec", m / 2 + 0.5, note="Trote suave."))
-    return ("Pirámide 1-2-3-2-1", "Subís y bajás la escalera de minutos: cada bloque cambia, así que la cabeza no se aburre.",
+    return ("Pirámide 1-2-3-2-1", "Subes y bajas la escalera de minutos: cada bloque cambia, así que la cabeza no se aburre.",
             b.warmup(12, 4) + main + b.cooldown(10))
 
 
@@ -308,7 +308,7 @@ def q_fartlek_semaforo(b, rnd, scale):
     main = [b.repeat(n, [
         b.step("interval", "thr", 2, note="Verde: ritmo de umbral."),
         b.step("interval", "vo2", 1, note="Amarillo: un cambio más."),
-        b.step("recovery", "easy", 1.5, note="Rojo: frená a suave."),
+        b.step("recovery", "easy", 1.5, note="Rojo: frena a suave."),
     ], note="Fartlek semáforo")]
     return ("Fartlek semáforo", "Verde, amarillo y rojo: tres marchas que se repiten sin parar. Ideal para correr por sensaciones.",
             b.warmup(12) + main + b.cooldown(8))
@@ -323,7 +323,7 @@ def q_cruise(b, rnd, scale):
         b.step("recovery", "rec", rec, note="Trote muy suave."),
     ], note="Intervalos de crucero")]
     return (f"Crucero {reps}×{dist // 1000 if dist % 1000 == 0 else dist / 1000:g} km",
-            "Intervalos largos a umbral con descansos cortos: subís el ritmo que podés sostener mucho tiempo.",
+            "Intervalos largos a umbral con descansos cortos: subes el ritmo que puedes sostener mucho tiempo.",
             b.warmup(15) + main + b.cooldown(10))
 
 
@@ -331,7 +331,7 @@ def q_tempo_sandwich(b, rnd, scale):
     t = max(10, round(20 * scale))
     main = [b.step("interval", "tempo", t / 2, note="Tempo controlado."),
             b.step("interval", "thr", 4, note="Relleno del sándwich: un punto más rápido."),
-            b.step("interval", "tempo", t / 2, note="Volvés a tempo, sin aflojar.")]
+            b.step("interval", "tempo", t / 2, note="Vuelves a tempo, sin aflojar.")]
     return ("Tempo sándwich", "Tempo – umbral – tempo: el cambio del medio te obliga a gestionar el esfuerzo.",
             b.warmup(15) + main + b.cooldown(10))
 
@@ -341,7 +341,7 @@ def q_progressive(b, rnd, scale):
     main = [b.step("run", "easy", seg, note="Primera marcha: suave."),
             b.step("run", "steady", seg, note="Segunda marcha: alegre."),
             b.step("run", "tempo", max(6, seg - 2), note="Tercera marcha: tempo.")]
-    return ("Progresivo en 3 marchas", "Empezás tranquilo y terminás rápido: enseña a correr fuerte con las piernas cansadas.",
+    return ("Progresivo en 3 marchas", "Empiezas tranquilo y terminas rápido: enseña a correr fuerte con las piernas cansadas.",
             main + b.cooldown(8))
 
 
@@ -381,9 +381,9 @@ def q_hills(b, rnd, scale):
     secs = rnd.choice([45, 60, 75])
     main = [b.repeat(reps, [
         b.step("interval", "hill", secs / 60, note=f"Cuesta de {secs} s: brazos activos, pasos cortos y rápidos."),
-        b.step("recovery", "rec", secs / 60 + 1, note="Bajá trotando suave."),
+        b.step("recovery", "rec", secs / 60 + 1, note="Baja trotando suave."),
     ], note=f"{reps} cuestas de {secs} s")]
-    return (f"Cuestas {reps}×{secs} s", "Fuerza específica sin impacto de velocidad: trabajás potencia y técnica a la vez.",
+    return (f"Cuestas {reps}×{secs} s", "Fuerza específica sin impacto de velocidad: trabajas potencia y técnica a la vez.",
             b.warmup(15) + main + b.cooldown(10))
 
 
@@ -391,10 +391,10 @@ def q_race_blocks(b, rnd, scale, label="ritmo de carrera"):
     n = max(2, round(rnd.choice([3, 4]) * scale))
     mins = rnd.choice([8, 10, 12])
     main = [b.repeat(n, [
-        b.step("interval", "race", mins, note=f"Bloque a {label}: memorizá la sensación."),
+        b.step("interval", "race", mins, note=f"Bloque a {label}: memoriza la sensación."),
         b.step("recovery", "easy", 3, note="Trote suave."),
     ], note=f"{n}×{mins} min a {label}")]
-    return (f"Bloques a ritmo objetivo {n}×{mins} min", "Practicás el ritmo exacto del día de la carrera hasta que salga solo.",
+    return (f"Bloques a ritmo objetivo {n}×{mins} min", "Practicas el ritmo exacto del día de la carrera hasta que salga solo.",
             b.warmup(15) + main + b.cooldown(10))
 
 
@@ -404,7 +404,7 @@ def q_km_alternos(b, rnd, scale):
         b.step("interval", "race", meters=1000, note="Km a ritmo objetivo."),
         b.step("run", "steady", meters=1000, note="Km 'flotado' a ritmo alegre, sin parar."),
     ], note=f"{n}×(1 km objetivo + 1 km flotado)")]
-    return ("Kilómetros alternos", "Sin pausas: alternás ritmo de carrera y ritmo alegre. Muy específico y entretenido.",
+    return ("Kilómetros alternos", "Sin pausas: alternas ritmo de carrera y ritmo alegre. Muy específico y entretenido.",
             b.warmup(15) + main + b.cooldown(10))
 
 
@@ -412,7 +412,7 @@ def q_uphill_tempo(b, rnd, scale):
     t = max(12, round(20 * scale))
     main = [b.step("interval", "tempo", t, note="Subida larga o terreno ondulado a tempo, controlando la potencia."),
             b.step("run", "easy", 10, note="Bajada técnica relajada: pasos cortos, mirada adelante.")]
-    return ("Tempo en subida + bajada técnica", "Para trail: sostenés potencia en subida y practicás bajar rápido sin frenar.",
+    return ("Tempo en subida + bajada técnica", "Para trail: sostienes potencia en subida y practicas bajar rápido sin frenar.",
             b.warmup(15) + main + b.cooldown(8))
 
 
@@ -453,7 +453,7 @@ def quality_pool(race_type, phase):
 
 def easy_session(b, km, k_speed, rnd, strides=False):
     minutes = max(22, round(km * 1000 / k_speed / 60)) if k_speed else round(km * 6)
-    steps = [b.step("run", "easy", minutes, note="Conversacional: si no podés hablar, frená.")]
+    steps = [b.step("run", "easy", minutes, note="Conversacional: si no puedes hablar, frena.")]
     title = "Rodaje suave"
     desc = "Base aeróbica: suma kilómetros sin sumar fatiga."
     if strides:
@@ -471,11 +471,11 @@ def long_session(b, km, k_speed, race_type, phase, rnd):
     if race_type in ("maraton", "media") and phase in ("specific", "build") and minutes >= 70:
         finish = min(30 if race_type == "maraton" else 20, minutes // 3)
         steps = [b.step("run", "long", minutes - finish, note="Tirada larga a ritmo cómodo."),
-                 b.step("interval", "race", finish, note="Final a ritmo objetivo: practicá también hidratación y geles.")]
+                 b.step("interval", "race", finish, note="Final a ritmo objetivo: practica también hidratación y geles.")]
         return ("Tirada larga con final a ritmo", "La sesión clave de la semana: resistencia y ritmo de carrera con piernas cansadas.", steps)
     if race_type == "trail":
-        return ("Tirada larga por montaña", "Por tiempo y sensaciones: subidas caminando fuerte si hace falta, bajadas sueltas. Practicá la comida y la mochila.",
-                [b.step("run", "long", minutes, note="Por tiempo: controlá la potencia en las subidas, no el ritmo.")])
+        return ("Tirada larga por montaña", "Por tiempo y sensaciones: subidas caminando fuerte si hace falta, bajadas sueltas. Practica la comida y la mochila.",
+                [b.step("run", "long", minutes, note="Por tiempo: controla la potencia en las subidas, no el ritmo.")])
     if rnd.random() < 0.5 and minutes >= 60:
         return ("Tirada larga progresiva", "Larga y tranquila, con el último tramo un poco más vivo.",
                 [b.step("run", "long", minutes - 15, note="Cómodo."), b.step("run", "steady", 15, note="Últimos 15 min a ritmo alegre.")])
@@ -487,7 +487,7 @@ def race_session(b, goal):
     dist = goal["distance_km"] * 1000
     steps = [b.step("warmup", "easy", 10, note="Calentamiento corto (más largo cuanto más corta la carrera)."),
              b.step("interval", "race", meters=dist, note="¡A por ello! Primera parte un pelín conservadora.")]
-    return (f"Carrera: {goal['label']}", "Día de carrera. Salí controlado, mantené el ritmo objetivo y apretá al final si vas bien.", steps)
+    return (f"Carrera: {goal['label']}", "Día de carrera. Sal controlado, mantén el ritmo objetivo y aprieta al final si vas bien.", steps)
 
 
 # ---------------------------------------------------------------------------
@@ -548,7 +548,7 @@ def build_plan(sessions, settings, variants=None, start=None):
         if gap < -8:
             feasibility = f"Muy ambicioso: tu nivel actual da {fmt_time(predicted)}; el objetivo pide {abs(gap):.0f} % más rápido. Si quedan pocas semanas, conviene ajustar el objetivo."
         elif gap < -3:
-            feasibility = f"Ambicioso pero posible: tu nivel actual da {fmt_time(predicted)}; necesitás mejorar un {abs(gap):.0f} % de aquí a la carrera."
+            feasibility = f"Ambicioso pero posible: tu nivel actual da {fmt_time(predicted)}; necesitas mejorar un {abs(gap):.0f} % de aquí a la carrera."
         elif gap <= 3:
             feasibility = f"Realista: tu nivel actual da alrededor de {fmt_time(predicted)}, en línea con tu objetivo."
         else:
@@ -566,10 +566,10 @@ def build_plan(sessions, settings, variants=None, start=None):
     state_note = None
     if fatigued:
         target_km *= 0.85
-        state_note = "Venís con fatiga alta o una subida brusca de carga: esta semana baja el volumen y hay menos calidad."
+        state_note = "Vienes con fatiga alta o una subida brusca de carga: esta semana baja el volumen y hay menos calidad."
     elif detrained and phase not in ("taper", "race_week"):
         target_km = max(target_km, min(base_km * 1.15, prof["km_last_7"] * 1.3 + 5))
-        state_note = "Venís entrenando menos que antes: la semana sube de forma gradual, sin saltos."
+        state_note = "Vienes entrenando menos que antes: la semana sube de forma gradual, sin saltos."
     target_km = round(max(target_km, days_per_week * 5), 1)
 
     # con poco volumen semanal, una sola sesión de calidad (dos no entran sin
@@ -644,7 +644,7 @@ def build_plan(sessions, settings, variants=None, start=None):
         rnd = random.Random(f"{d.isoformat()}-{variant}-{goal['race_type']}")
         why = ""
         if kind == "rest":
-            title, desc, steps = "Descanso", "Descanso o movilidad suave. La mejora ocurre cuando descansás.", []
+            title, desc, steps = "Descanso", "Descanso o movilidad suave. La mejora ocurre cuando descansas.", []
             why = "Día libre para asimilar la carga."
         elif kind == "race":
             title, desc, steps = race_session(b, goal)
@@ -709,7 +709,7 @@ def build_plan(sessions, settings, variants=None, start=None):
                  "run_days": sum(1 for x in layout if x != "rest"), "quality_sessions": layout.count("quality")},
         "zones": zones_table,
         "days": days,
-        "disclaimer": "Propuesta orientativa generada a partir de tus datos. Ajustala a cómo te sentís; ante dolor o molestias, descansá.",
+        "disclaimer": "Propuesta orientativa generada a partir de tus datos. Ajústala a cómo te sientes; ante dolor o molestias, descansa.",
     }
 
 

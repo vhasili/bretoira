@@ -63,11 +63,11 @@
 
   <section id="uploadBox" class="card">
     <label for="fitInput" class="dropzone" id="dropzone">
-      <span id="dropzoneText">Arrastrá aquí tus archivos .fit (o los .zip de Garmin Connect), o hacé clic para elegirlos. Podés elegir varios a la vez.</span>
+      <span id="dropzoneText">Arrastra aquí tus archivos .fit (o los .zip de Garmin Connect), o haz clic para elegirlos. Puedes elegir varios a la vez.</span>
       <input type="file" id="fitInput" accept=".fit,.zip" multiple>
     </label>
     <div class="garmin-link-row">
-      <input type="text" id="garminLinkInput" placeholder="…o pegá el enlace de tu actividad de Garmin Connect">
+      <input type="text" id="garminLinkInput" placeholder="…o pega el enlace de tu actividad de Garmin Connect">
       <button id="garminLinkBtn" class="btn-secondary">Importar desde Garmin</button>
     </div>
     <div id="garminStatus" class="muted small hidden"></div>
@@ -97,8 +97,8 @@
 
       <h4 class="garmin-section-title">Opción 1 (recomendada): clave API personal de Garmin</h4>
       <div id="garminApiKeyForm" class="hidden">
-        <p class="small">Creala en <a href="https://connect.garmin.com/app/settings/personalApiToken" target="_blank" rel="noopener">Garmin Connect → Clave de API personal</a>
-          (“Crear clave”, elegí el vencimiento y copiala: Garmin la muestra una sola vez). Pegala acá:
+        <p class="small">Créala en <a href="https://connect.garmin.com/app/settings/personalApiToken" target="_blank" rel="noopener">Garmin Connect → Clave de API personal</a>
+          (“Crear clave”, elige el vencimiento y cópiala: Garmin la muestra una sola vez). Pégala aquí:
           se guarda <strong>cifrada con tu usuario de Windows</strong> en <code>data/garmin_api_key.bin</code>.</p>
         <div class="garmin-link-row">
           <input type="password" id="garminApiKeyInput" placeholder="Clave API personal de Garmin" autocomplete="off">
@@ -106,7 +106,7 @@
         </div>
       </div>
       <div id="garminApiKeyBox" class="hidden">
-        <p class="small">✅ Clave API guardada. Pegá un enlace arriba, o elegí una de tus últimas actividades:</p>
+        <p class="small">✅ Clave API guardada. Pega un enlace arriba, o elige una de tus últimas actividades:</p>
         <button id="garminRecentBtn" class="btn-secondary">Ver mis últimas actividades</button>
         <button id="garminApiKeyDeleteBtn" class="btn-secondary">Borrar clave guardada</button>
         <div id="garminRecentList"></div>
@@ -114,7 +114,7 @@
 
       <h4 class="garmin-section-title">Opción 2: correo y contraseña</h4>
       <div id="garminLoginForm" class="hidden">
-        <p class="small">Conectá tu cuenta una vez y Bretoira baja la actividad directo desde el enlace.
+        <p class="small">Conecta tu cuenta una vez y Bretoira baja la actividad directo desde el enlace.
           Tu contraseña se usa solo para iniciar sesión y <strong>no se guarda</strong>: queda guardado el token de sesión de Garmin
           (en <code>data/garmin_tokens</code>), que dura meses.</p>
         <div class="garmin-link-row">
@@ -124,7 +124,7 @@
         </div>
       </div>
       <div id="garminMfaForm" class="hidden">
-        <p class="small">Garmin te mandó un código de verificación (correo o SMS). Escribilo acá:</p>
+        <p class="small">Garmin te mandó un código de verificación (correo o SMS). Escríbelo aquí:</p>
         <div class="garmin-link-row">
           <input type="text" id="garminMfaCode" placeholder="Código de verificación" inputmode="numeric" autocomplete="one-time-code">
           <button id="garminMfaBtn" class="btn-secondary">Verificar</button>
@@ -172,39 +172,39 @@
   </nav>
 
   <section id="mapTab" class="tab-pane card active">
-    <div id="noDataMapMsg" class="muted">Analizá un archivo .fit para ver el mapa.</div>
+    <div id="noDataMapMsg" class="muted">Analiza un archivo .fit para ver el mapa.</div>
     <div id="noMapMsg" class="hidden muted">Este archivo no tiene datos de posición GPS.</div>
     <div id="map" class="hidden"></div>
   </section>
 
   <section id="chartTab" class="tab-pane card">
-    <div id="noDataChartMsg" class="muted">Analizá un archivo .fit para ver el gráfico.</div>
+    <div id="noDataChartMsg" class="muted">Analiza un archivo .fit para ver el gráfico.</div>
     <div id="noChartMsg" class="hidden muted">Este archivo no tiene mensajes "record" para graficar.</div>
     <div class="chart-controls" id="chartControls"></div>
     <canvas id="metricsChart" height="90" class="hidden"></canvas>
   </section>
 
   <section id="zonesTab" class="tab-pane card">
-    <div id="noDataZonesMsg" class="muted">Analizá un archivo .fit para ver las zonas.</div>
+    <div id="noDataZonesMsg" class="muted">Analiza un archivo .fit para ver las zonas.</div>
     <div id="zonesContent" class="hidden">
       <h3>Zonas de frecuencia cardíaca</h3>
-      <div id="noHrZonesMsg" class="hidden muted">Configurá tu FC máxima en la pestaña Historial para ver esto.</div>
+      <div id="noHrZonesMsg" class="hidden muted">Configura tu FC máxima en la pestaña Historial para ver esto.</div>
       <canvas id="hrZonesChart" height="70"></canvas>
       <h3 style="margin-top:24px;">Zonas de potencia</h3>
-      <div id="noPowerZonesMsg" class="hidden muted">Configurá tu FTP en la pestaña Historial (o dejá que se estime desde la curva de potencia) para ver esto.</div>
+      <div id="noPowerZonesMsg" class="hidden muted">Configura tu FTP en la pestaña Historial (o deja que se estime desde la curva de potencia) para ver esto.</div>
       <canvas id="powerZonesChart" height="70"></canvas>
     </div>
   </section>
 
   <section id="powerCurveTab" class="tab-pane card">
-    <div id="noDataCurveMsg" class="muted">Analizá un archivo .fit para ver la curva de potencia.</div>
+    <div id="noDataCurveMsg" class="muted">Analiza un archivo .fit para ver la curva de potencia.</div>
     <div id="noCurveMsg" class="hidden muted">Este archivo no tiene datos de potencia suficientes.</div>
     <canvas id="powerCurveChart" height="80" class="hidden"></canvas>
     <div id="cpBox" class="cp-box hidden"></div>
   </section>
 
   <section id="tablesTab" class="tab-pane card">
-    <div id="noDataTablesMsg" class="muted">Analizá un archivo .fit para ver las tablas.</div>
+    <div id="noDataTablesMsg" class="muted">Analiza un archivo .fit para ver las tablas.</div>
     <div id="messageTypesList"></div>
   </section>
 
@@ -216,7 +216,7 @@
       <div class="goal-form">
         <label>Carrera
           <select id="goalRaceType">
-            <option value="">Elegí…</option>
+            <option value="">Elige…</option>
             <option value="maraton">Maratón</option>
             <option value="media">Media maratón</option>
             <option value="10k">10K</option>
@@ -244,7 +244,7 @@
       </div>
     </div>
 
-    <div id="planEmpty" class="muted">Elegí tu carrera, la fecha y el tiempo objetivo para ver la propuesta.</div>
+    <div id="planEmpty" class="muted">Elige tu carrera, la fecha y el tiempo objetivo para ver la propuesta.</div>
     <div id="planContent" class="hidden">
       <div class="plan-top">
         <div id="planBib" class="bib"></div>
@@ -279,7 +279,7 @@
       </div>
     </div>
 
-    <div id="noHistoryMsg" class="muted hidden">Todavía no guardaste ninguna sesión. Analizá un archivo y tocá "Guardar en mi historial".</div>
+    <div id="noHistoryMsg" class="muted hidden">Todavía no guardaste ninguna sesión. Analiza un archivo y pulsa "Guardar en mi historial".</div>
 
     <div id="historyContent" class="hidden">
       <section id="loadPanel" class="load-panel">
@@ -303,7 +303,7 @@
           <canvas id="powerCurveBlocksChart" height="80"></canvas>
           <p class="chart-caption">
             <strong>Qué representa:</strong> la mejor potencia media que sostuviste para cada duración (de segundos a horas), una línea por mes.
-            <strong>Cómo leerlo:</strong> compará el mes más reciente contra los anteriores. Si la línea se corre hacia arriba en las duraciones que te importan (~3 min para VO2max, 20-60 min para umbral), mejoraste en esa capacidad específica. Si se mantiene igual o baja, ese bloque no generó ganancia ahí.
+            <strong>Cómo leerlo:</strong> compara el mes más reciente contra los anteriores. Si la línea se corre hacia arriba en las duraciones que te importan (~3 min para VO2max, 20-60 min para umbral), mejoraste en esa capacidad específica. Si se mantiene igual o baja, ese bloque no generó ganancia ahí.
           </p>
         </div>
 
@@ -312,9 +312,9 @@
           <div id="cpCurrentBox" class="cp-box"></div>
           <canvas id="cpEvolutionChart" height="70"></canvas>
           <p class="chart-caption">
-            <strong>Qué representa:</strong> el límite de potencia que podés sostener en estado estable, sin acumular fatiga metabólica desproporcionada (modelo de 2 parámetros CP + W').
-            <strong>Cómo se calcula:</strong> en cada fecha se usan solo las sesiones de los días previos que marca la ventana (por defecto 42), así que refleja tu forma de ese momento y puede bajar si perdés adaptación.
-            <strong>Cómo leerlo:</strong> una CP que sube es la señal más directa de que tu estado de forma general mejoró. Si se estanca o baja durante varias semanas, revisá volumen/intensidad o descanso.
+            <strong>Qué representa:</strong> el límite de potencia que puedes sostener en estado estable, sin acumular fatiga metabólica desproporcionada (modelo de 2 parámetros CP + W').
+            <strong>Cómo se calcula:</strong> en cada fecha se usan solo las sesiones de los días previos que marca la ventana (por defecto 42), así que refleja tu forma de ese momento y puede bajar si pierdes adaptación.
+            <strong>Cómo leerlo:</strong> una CP que sube es la señal más directa de que tu estado de forma general mejoró. Si se estanca o baja durante varias semanas, revisa volumen/intensidad o descanso.
           </p>
         </div>
 
@@ -327,7 +327,7 @@
           <h4>3. Eficiencia aeróbica (potencia o velocidad / FC)</h4>
           <canvas id="effHistoryChart" height="70"></canvas>
           <p class="chart-caption">
-            <strong>Qué representa:</strong> cuánto rendimiento (vatios o velocidad) sacás por cada pulsación de tu corazón.
+            <strong>Qué representa:</strong> cuánto rendimiento (vatios o velocidad) sacas por cada pulsación de tu corazón.
             <strong>Cómo leerlo:</strong> si la línea de tendencia sube con el tiempo a esfuerzo similar (mismas zonas, terreno parecido), tu economía y tu base aeróbica están mejorando. Una caída sostenida puede indicar fatiga acumulada, calor, o pérdida de forma.
           </p>
         </div>
@@ -382,7 +382,7 @@
           <canvas id="hrvTrendChart" height="70"></canvas>
           <p class="chart-caption">
             <strong>Qué representa:</strong> medias móviles de 7 y 28 días de la HRV (RMSSD) calculada durante tus actividades grabadas.
-            <strong>Cómo leerlo:</strong> si la media de 7 días se mantiene cerca o por encima de la de 28 días, estás asimilando bien la carga. Si cae claramente por debajo durante varios días seguidos, puede ser señal de estrés del sistema nervioso autónomo o recuperación insuficiente — bajá la intensidad unos días.
+            <strong>Cómo leerlo:</strong> si la media de 7 días se mantiene cerca o por encima de la de 28 días, estás asimilando bien la carga. Si cae claramente por debajo durante varios días seguidos, puede ser señal de estrés del sistema nervioso autónomo o recuperación insuficiente — baja la intensidad unos días.
             <br><em>Ojo: esto NO es la HRV matinal en reposo que miden otras apps al despertar (esa requiere datos de sueño/bienestar que un archivo de actividad .fit no trae) — tampoco tenemos la FC en reposo diaria por el mismo motivo. Es la variabilidad calculada dentro de cada entrenamiento, útil igual como indicador relativo.</em>
           </p>
         </div>
@@ -411,7 +411,7 @@
         <span id="dedupeStatus" class="small"></span>
       </div>
       <div class="select-row">
-        <span class="small muted-inline">Marcá las sesiones que quieras analizar juntas con una IA:</span>
+        <span class="small muted-inline">Marca las sesiones que quieras analizar juntas con una IA:</span>
         <button id="selectAllSessionsBtn" class="btn-secondary">Marcar todas / ninguna</button>
         <button id="aiPromptSelectedBtn" class="btn-primary" disabled>🤖 Prompt con las marcadas (0)</button>
       </div>
@@ -425,10 +425,10 @@
 <dialog id="aiPromptDialog" class="ai-dialog">
   <form method="dialog" class="ai-dialog-inner">
     <h3 id="aiPromptTitle">Prompt para tu entrenador IA</h3>
-    <p class="small muted-inline">Copialo y pegalo en la IA que prefieras (ChatGPT, Claude, Gemini…).
+    <p class="small muted-inline">Cópialo y pégalo en la IA que prefieras (ChatGPT, Claude, Gemini…).
       Solo lleva tus <strong>datos y métricas</strong>, sin conclusiones de este programa, y es <strong>anónimo</strong>:
       sin nombres de actividades ni lugares, sin coordenadas GPS, sin números de actividad de Garmin ni datos personales.
-      Las fechas sí son las reales. Revisalo antes de enviarlo.</p>
+      Las fechas sí son las reales. Revísalo antes de enviarlo.</p>
     <textarea id="aiPromptText" readonly spellcheck="false"></textarea>
     <div class="ai-dialog-actions">
       <span id="aiPromptInfo" class="small muted-inline"></span>
@@ -441,13 +441,13 @@
 <footer class="site-footer">
   © 2026 Javier Casas · Software libre bajo licencia
   <a href="/licencia" target="_blank" rel="noopener">GNU AGPL v3</a>:
-  podés usarlo, estudiarlo y modificarlo, pero cualquier versión modificada o
+  puedes usarlo, estudiarlo y modificarlo, pero cualquier versión modificada o
   programa que lo incluya debe publicarse con su código fuente bajo la misma licencia.
   El código fuente completo es la carpeta del programa.
 </footer>
 
 <footer>
-  <p>Tus archivos se analizan localmente en tu computadora y no se suben a ningún lado. Bretoira solo se conecta a Garmin Connect para bajar tus actividades, si configurás tu clave API o tu cuenta.</p>
+  <p>Tus archivos se analizan localmente en tu ordenador y no se suben a ningún lado. Bretoira solo se conecta a Garmin Connect para bajar tus actividades, si configuras tu clave API o tu cuenta.</p>
 </footer>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>

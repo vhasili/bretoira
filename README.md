@@ -6,7 +6,7 @@
 
 **Bretoira** es una aplicación para corredores de asfalto y de montaña que analiza tus entrenamientos a partir de los archivos `.fit` de tu reloj (Garmin, Polar, Suunto, Coros…), sigue tu carga y tu fatiga a lo largo de las semanas y te propone el entrenamiento de los próximos 7 días según la carrera que estás preparando.
 
-Corre **en tu computadora**: tus archivos se analizan en local y no se suben a ningún servidor. Solo se conecta a Garmin Connect si vos lo configurás, para bajar tus actividades.
+Corre **en tu ordenador**: tus archivos se analizan en local y no se suben a ningún servidor. Solo se conecta a Garmin Connect si tú lo configuras, para bajar tus actividades.
 
 ---
 
@@ -14,7 +14,7 @@ Corre **en tu computadora**: tus archivos se analizan en local y no se suben a n
 
 - **Análisis de cada sesión**: mapa, gráficos (FC, potencia, ritmo, cadencia corregida, altitud, tiempo de contacto, oscilación vertical, zancada, eficiencia aeróbica), zonas de pulso y de potencia, curva de potencia, vueltas y todos los datos del archivo en tablas. Incluye una **explicación en lenguaje claro** de la sesión.
 - **Historial y carga**: TSS, forma (CTL), fatiga (ATL), frescura (TSB), ACWR, rampa, monotonía y strain, volumen semanal, distribución de intensidad (80/20), Potencia Crítica y su evolución, curva de potencia actual, HRV, desacople aeróbico y deriva del tiempo de contacto.
-- **Plan de 7 días**: según tu carrera objetivo (maratón, media, 10K, rápida o trail), la fecha, el tiempo que buscás y tu estado actual. Cada sesión viene en tramos con duración, ritmo y potencia, y se puede **enviar a tu calendario de Garmin**.
+- **Plan de 7 días**: según tu carrera objetivo (maratón, media, 10K, rápida o trail), la fecha, el tiempo que buscas y tu estado actual. Cada sesión viene en tramos con duración, ritmo y potencia, y se puede **enviar a tu calendario de Garmin**.
 - **Integración con Garmin Connect**: sincronización automática de tus carreras con la **clave API personal** de Garmin (o con tu cuenta), importación desde un enlace o desde el `.zip` exportado, y búsqueda de las actividades que faltan.
 - **Prompt para una IA entrenadora**: arma un texto listo para pegar en ChatGPT, Claude, Gemini, etc., con tus datos **anonimizados** (sin nombres, lugares, GPS ni identificadores), para pedir una segunda opinión sin instalar ninguna IA.
 - **Exportación** a JSON completo, CSV y JSON compacto para IA.
@@ -27,10 +27,10 @@ Corre **en tu computadora**: tus archivos se analizan en local y no se suben a n
 
 ### Windows (sin saber programar)
 
-1. **Instalá Python** (solo la primera vez) desde **https://www.python.org/downloads/**. En la primera pantalla del instalador marcá **"Add python.exe to PATH"** y después **"Install Now"**.
-2. **Descargá Bretoira**: en GitHub, botón verde **Code → Download ZIP**, y descomprimilo donde quieras (por ejemplo en `C:\Bretoira`). Evitá carpetas sincronizadas con OneDrive o Dropbox.
-3. Entrá a la carpeta y hacé **doble clic en `iniciar.bat`**. La primera vez tarda un poco instalando lo necesario; después se abre solo el navegador en **http://127.0.0.1:5000**.
-4. **Dejá la ventana negra abierta** mientras usás la aplicación. Para cerrarla, cerrá esa ventana.
+1. **Instala Python** (solo la primera vez) desde **https://www.python.org/downloads/**. En la primera pantalla del instalador marca **"Add python.exe to PATH"** y después **"Install Now"**.
+2. **Descarga Bretoira**: en GitHub, botón verde **Code → Download ZIP**, y descomprimilo donde quieras (por ejemplo en `C:\Bretoira`). Evita carpetas sincronizadas con OneDrive o Dropbox.
+3. Entra a la carpeta y haz **doble clic en `iniciar.bat`**. La primera vez tarda un poco instalando lo necesario; después se abre solo el navegador en **http://127.0.0.1:5000**.
+4. **Deja la ventana negra abierta** mientras usas la aplicación. Para cerrarla, cierra esa ventana.
 
 ### macOS / Linux
 
@@ -41,7 +41,7 @@ python3 -m pip install -r requirements.txt
 python3 app.py
 ```
 
-y abrí **http://127.0.0.1:5000**. En macOS/Linux la clave API de Garmin se guarda codificada pero **no cifrada** (el cifrado usa el sistema de Windows); protegé la carpeta `data/`.
+y abre **http://127.0.0.1:5000**. En macOS/Linux la clave API de Garmin se guarda codificada pero **no cifrada** (el cifrado usa el sistema de Windows); protege la carpeta `data/`.
 
 ---
 
@@ -49,17 +49,17 @@ y abrí **http://127.0.0.1:5000**. En macOS/Linux la clave API de Garmin se guar
 
 ### Analizar sesiones
 
-- Arrastrá uno o **varios** archivos `.fit` (o los `.zip` que baja Garmin Connect, incluida la exportación completa de datos) al recuadro.
-- Con **un archivo**, tocá **"Analizar archivo"** y vas a ver el resumen, la explicación y las pestañas Mapa, Gráfico, Zonas, Curva de Potencia y Tablas. Con **"💾 Guardar en mi historial"** lo sumás a tu registro.
-- Con **varios**, tocá **"Importar N archivos al historial"**: se analizan y se guardan todos en orden de fecha.
+- Arrastra uno o **varios** archivos `.fit` (o los `.zip` que baja Garmin Connect, incluida la exportación completa de datos) al recuadro.
+- Con **un archivo**, pulsa **"Analizar archivo"** y vas a ver el resumen, la explicación y las pestañas Mapa, Gráfico, Zonas, Curva de Potencia y Tablas. Con **"💾 Guardar en mi historial"** lo sumas a tu registro.
+- Con **varios**, pulsa **"Importar N archivos al historial"**: se analizan y se guardan todos en orden de fecha.
 - **Cadencia**: muchos relojes la registran contando un solo pie; Bretoira la corrige automáticamente en carrera (ambos pies).
 
 ### Conectar con Garmin Connect
 
-Desplegá **"Cuenta de Garmin Connect"** debajo del recuadro:
+Despliega **"Cuenta de Garmin Connect"** debajo del recuadro:
 
-- **Opción 1 — Clave API personal (recomendada).** En Garmin Connect web: **Configuración → Clave de API personal** (https://connect.garmin.com/app/settings/personalApiToken) → **Crear clave** → copiala (Garmin la muestra una sola vez) y pegala en Bretoira. Desde ese momento, **cada vez que abrís Bretoira (y cada hora) se bajan solas las carreras de los últimos 6 meses** que todavía no tengas. La clave **solo permite leer** datos.
-- **Opción 2 — Correo y contraseña.** Necesaria para **enviar entrenamientos a tu calendario** de Garmin. La contraseña se usa una vez y **no se guarda**: queda un token de sesión en `data/garmin_tokens/`. Usa la librería no oficial `garminconnect`; si Garmin cambia su login, actualizala con `python -m pip install -U garminconnect`.
+- **Opción 1 — Clave API personal (recomendada).** En Garmin Connect web: **Configuración → Clave de API personal** (https://connect.garmin.com/app/settings/personalApiToken) → **Crear clave** → cópiala (Garmin la muestra una sola vez) y pégala en Bretoira. Desde ese momento, **cada vez que abres Bretoira (y cada hora) se bajan solas las carreras de los últimos 6 meses** que todavía no tengas. La clave **solo permite leer** datos.
+- **Opción 2 — Correo y contraseña.** Necesaria para **enviar entrenamientos a tu calendario** de Garmin. La contraseña se usa una vez y **no se guarda**: queda un token de sesión en `data/garmin_tokens/`. Usa la librería no oficial `garminconnect`; si Garmin cambia su login, actualízala con `python -m pip install -U garminconnect`.
 
 Además: **"Buscar actividades que faltan"** (últimos 6 meses, o todo el historial con su casilla), **"Sincronizar ahora"**, pegar el **enlace** de una actividad, o arrastrar el `.zip` de **⚙ → Exportar original**.
 
@@ -67,7 +67,7 @@ Además: **"Buscar actividades que faltan"** (últimos 6 meses, o todo el histor
 
 En la pestaña **📈 Historial**:
 
-- **Tu configuración**: FTP, FC máxima y FC en reposo. Si no las cargás, se usan las que guarda tu reloj en cada archivo.
+- **Tu configuración**: FTP, FC máxima y FC en reposo. Si no las cargas, se usan las que guarda tu reloj en cada archivo.
 - **Estado de carga y fatiga** de hoy, con colores y explicación: forma, fatiga, frescura, ACWR (0,8–1,3 óptimo; >1,5 riesgo), rampa, monotonía y strain.
 - Gráficos de evolución: curvas de potencia por mes, Potencia Crítica, eficiencia aeróbica, PMC, ACWR, monotonía, volumen e intensidad semanal, HRV, deriva del tiempo de contacto, FC, potencia, cadencia.
 - **Sesiones guardadas**: en cada fila, **Ver** (análisis completo y explicación), **Prompt IA**, **JSON IA** y **Borrar**.
@@ -77,7 +77,7 @@ En la pestaña **📈 Historial**:
 
 ### Plan de los próximos 7 días
 
-En **🗓️ Plan 7 días** cargá tu carrera (tipo, distancia, desnivel si es trail, fecha y tiempo objetivo) y, si querés, cuántos días por semana corrés y qué día hacés la tirada larga. Bretoira:
+En **🗓️ Plan 7 días** carga tu carrera (tipo, distancia, desnivel si es trail, fecha y tiempo objetivo) y, si quieres, cuántos días por semana corres y qué día haces la tirada larga. Bretoira:
 
 - muestra la carrera como un **dorsal** con la cuenta atrás, la **fase** (base, construcción, específica, puesta a punto o semana de carrera) y si tu **objetivo es realista** con tu nivel actual;
 - propone **cada día** (descanso, rodajes, tirada larga y sesiones de calidad variadas: pirámides, fartlek, series, crucero a umbral, tempo, bloques a ritmo de carrera, cuestas…), ajustando el volumen a tu fatiga;
@@ -87,30 +87,30 @@ En **🗓️ Plan 7 días** cargá tu carrera (tipo, distancia, desnivel si es t
 ### Prompt para tu entrenador IA
 
 - **Una sesión**: **🤖 Prompt para IA** al analizar, o **Prompt IA** en su fila del historial.
-- **Las sesiones que elijas**: marcá las casillas en "Sesiones guardadas" y tocá **🤖 Prompt con las marcadas**.
+- **Las sesiones que elijas**: marca las casillas en "Sesiones guardadas" y pulsa **🤖 Prompt con las marcadas**.
 - **Tu estado general** y pedido de plan: **🤖 Prompt de mi estado para IA** en el panel de carga.
 
-El prompt lleva **solo datos y métricas** (no las conclusiones de Bretoira) y está **anonimizado**: mantiene las fechas reales, pero no incluye el número de actividad de Garmin, nombres de actividades (que suelen llevar el lugar), coordenadas GPS, altitud absoluta ni datos personales (peso, altura, sexo, edad). Revisalo antes de enviarlo.
+El prompt lleva **solo datos y métricas** (no las conclusiones de Bretoira) y está **anonimizado**: mantiene las fechas reales, pero no incluye el número de actividad de Garmin, nombres de actividades (que suelen llevar el lugar), coordenadas GPS, altitud absoluta ni datos personales (peso, altura, sexo, edad). Revísalo antes de enviarlo.
 
 ---
 
 ## Privacidad
 
-- Todo se guarda en la carpeta **`data/`** de tu computadora: historial (`history.db`), copias de tus `.fit` originales, la clave API de Garmin (cifrada con tu usuario de Windows) y el token de sesión de Garmin.
-- **`data/` nunca se sube a GitHub** (está en `.gitignore`). Si compartís la carpeta del programa por otro medio, borrá antes `data/`.
-- Bretoira solo se conecta a internet para hablar con Garmin Connect (si lo configurás) y para cargar el mapa (OpenStreetMap), las fuentes y las librerías de gráficos.
+- Todo se guarda en la carpeta **`data/`** de tu ordenador: historial (`history.db`), copias de tus `.fit` originales, la clave API de Garmin (cifrada con tu usuario de Windows) y el token de sesión de Garmin.
+- **`data/` nunca se sube a GitHub** (está en `.gitignore`). Si compartes la carpeta del programa por otro medio, borra antes `data/`.
+- Bretoira solo se conecta a internet para hablar con Garmin Connect (si lo configuras) y para cargar el mapa (OpenStreetMap), las fuentes y las librerías de gráficos.
 
 ---
 
 ## Solución de problemas
 
-- **"Windows protegió su PC" al abrir `iniciar.bat`**: tocá "Más información" → "Ejecutar de todas formas".
-- **"python no se reconoce como un comando"**: reinstalá Python marcando "Add python.exe to PATH" y reiniciá la computadora.
-- **El navegador no se abre solo**: entrá a `http://127.0.0.1:5000`.
-- **El firewall pide permiso**: Bretoira abre un servidor local solo en tu máquina; podés permitirlo.
-- **"disk I/O error" al guardar**: mové la carpeta fuera de OneDrive/Dropbox/Google Drive.
-- **Una sesión no se puede abrir con "Ver"**: falta su archivo original; volvé a subir su `.fit` (no se duplica).
-- **Garmin rechaza la clave API**: puede haber vencido; creá una nueva en Garmin Connect.
+- **"Windows protegió su PC" al abrir `iniciar.bat`**: pulsa "Más información" → "Ejecutar de todas formas".
+- **"python no se reconoce como un comando"**: reinstala Python marcando "Add python.exe to PATH" y reinicia el ordenador.
+- **El navegador no se abre solo**: entra a `http://127.0.0.1:5000`.
+- **El firewall pide permiso**: Bretoira abre un servidor local solo en tu máquina; puedes permitirlo.
+- **"disk I/O error" al guardar**: mueve la carpeta fuera de OneDrive/Dropbox/Google Drive.
+- **Una sesión no se puede abrir con "Ver"**: falta su archivo original; vuelve a subir su `.fit` (no se duplica).
+- **Garmin rechaza la clave API**: puede haber vencido; crea una nueva en Garmin Connect.
 
 ---
 

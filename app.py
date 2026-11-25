@@ -17,7 +17,7 @@
 """
 Bretoira - servidor local
 ========================================
-Aplicacion web que corre en tu propia computadora (nada se sube a internet).
+Aplicacion web que corre en tu propio ordenador (nada se sube a internet).
 Permite abrir un archivo .fit, verlo en tablas, en un mapa y en un grafico,
 y descargarlo como CSV o JSON completo.
 
@@ -51,7 +51,7 @@ try:
     from fitparse import FitFile
 except ImportError:
     raise SystemExit(
-        "Falta la libreria 'fitparse'. Instalala con:\n"
+        "Falta la libreria 'fitparse'. Instálala con:\n"
         "    python -m pip install fitparse\n"
         "(si usaste iniciar.bat esto deberia haberse instalado solo)"
     )
@@ -71,7 +71,7 @@ def _detect_utc_offset(messages):
     mensaje 'activity' trae además 'local_timestamp' (hora local del reloj).
     La resta de ambos es el huso horario real de esa actividad (incluye el
     horario de verano). Si el archivo no lo trae, devuelve None y se usa la
-    zona horaria de esta computadora.
+    zona horaria de este ordenador.
     """
     for message in messages:
         if message.name != "activity":
@@ -93,7 +93,7 @@ def _to_local(dt, utc_offset):
     utc_dt = dt.replace(tzinfo=datetime.timezone.utc)
     if utc_offset is not None:
         return utc_dt.astimezone(datetime.timezone(utc_offset))
-    return utc_dt.astimezone()  # zona horaria de esta computadora
+    return utc_dt.astimezone()  # zona horaria de este ordenador
 
 
 def _serialize_value(value, utc_offset=None, field_name=None):
@@ -235,7 +235,7 @@ def parse_fit(file_stream, filename):
             "source": "reloj (activity.local_timestamp)",
         }
     else:
-        timezone_info = {"utc_offset": None, "source": "zona horaria de esta computadora"}
+        timezone_info = {"utc_offset": None, "source": "zona horaria de este ordenador"}
 
     result = {
         "source_file": filename,
@@ -426,7 +426,7 @@ def api_import_batch():
 # Importar desde un enlace de Garmin Connect.
 #
 # Garmin no deja bajar el .fit sin iniciar sesión, y Bretoira NO maneja tu
-# usuario ni contraseña. Por eso: el navegador (donde ya tenés la sesión de
+# usuario ni contraseña. Por eso: el navegador (donde ya tienes la sesión de
 # Garmin abierta) abre la descarga del "original" (un .zip con el .fit), y el
 # programa lo busca en tu carpeta de Descargas y lo analiza.
 # ---------------------------------------------------------------------------
@@ -544,7 +544,7 @@ def garmin_sync_now():
 def garmin_missing():
     """Actividades de tu cuenta de Garmin que no están en el historial."""
     if garmin_sync.connection() is None:
-        return jsonify({"error": "Primero guardá tu clave API de Garmin (o conectá tu cuenta)."}), 400
+        return jsonify({"error": "Primero guarda tu clave API de Garmin (o conecta tu cuenta)."}), 400
     only_running = request.args.get("all_types") != "1"
     # por defecto, los 6 meses previos; con ?all_history=1, todo el historial
     start = None if request.args.get("all_history") == "1" else garmin_sync.history_start()
@@ -574,7 +574,7 @@ def garmin_delete_apikey():
 @app.route("/api/garmin/recent")
 def garmin_recent():
     if not garmin_personal_api.is_configured():
-        return jsonify({"error": "Primero guardá tu clave API de Garmin."}), 400
+        return jsonify({"error": "Primero guarda tu clave API de Garmin."}), 400
     try:
         return jsonify(garmin_personal_api.recent_activities())
     except garmin_personal_api.PersonalApiError as e:
@@ -739,7 +739,7 @@ def selected_sessions_ai_prompt():
     resumen."""
     ids = [int(i) for i in (request.get_json(silent=True) or {}).get("ids") or [] if str(i).isdigit()]
     if not ids:
-        return jsonify({"error": "Marcá al menos una sesión en la tabla."}), 400
+        return jsonify({"error": "Marca al menos una sesión en la tabla."}), 400
     sessions = db.list_sessions()
     chosen = [s for s in sessions if s["id"] in set(ids)]
     if not chosen:
@@ -947,6 +947,6 @@ if __name__ == "__main__":
     threading.Thread(target=_open_browser, daemon=True).start()
     garmin_sync.start_background(_parse_upload)  # carreras nuevas de Garmin (si hay clave API)
     print("Bretoira iniciado.")
-    print("Si el navegador no se abrió solo, entrá a: http://127.0.0.1:5000")
-    print("Para cerrar la aplicación, cerrá esta ventana.")
+    print("Si el navegador no se abrió solo, entra a: http://127.0.0.1:5000")
+    print("Para cerrar la aplicación, cierra esta ventana.")
     app.run(host="127.0.0.1", port=5000, debug=False)

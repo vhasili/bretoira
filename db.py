@@ -21,7 +21,7 @@ Guarda un RESUMEN de cada actividad analizada (no el archivo .fit completo)
 para poder comparar sesiones a lo largo del tiempo: evolución de FC, potencia,
 eficiencia aeróbica, cadencia/GCT, HRV y una estimación de CTL/ATL/TSB (PMC).
 
-Todo queda en fit_viewer/data/history.db, en tu propia computadora.
+Todo queda en fit_viewer/data/history.db, en tu propio ordenador.
 """
 
 import json

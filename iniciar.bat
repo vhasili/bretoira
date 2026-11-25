@@ -26,9 +26,9 @@ echo.
 REM --- Paso 1: comprobar que Python este instalado ---
 where python >nul 2>nul
 if errorlevel 1 (
-    echo [X] No se encontro Python instalado en esta computadora.
+    echo [X] No se encontro Python instalado en este ordenador.
     echo.
-    echo     Instalalo desde: https://www.python.org/downloads/
+    echo     Instálalo desde: https://www.python.org/downloads/
     echo     IMPORTANTE: durante la instalacion, marca la casilla
     echo     "Add python.exe to PATH" antes de darle a "Install Now".
     echo.
