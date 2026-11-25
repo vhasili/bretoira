@@ -126,28 +126,13 @@ code { font-family: var(--font-data); font-size: 0.9em; }
 .tagline { margin: 2px 0 0; font-family: var(--font-display); font-weight: 500; letter-spacing: 0.06em; color: #e3896a; font-size: 1.05rem; }
 .subtitle { margin: 10px 0 0; color: #b9c6d1; font-size: 0.95rem; }
 
-/* calles de la pista + línea de meta a cuadros */
-.track {
-  height: 46px;
-  padding-top: 4px;
-  background: var(--pista);
-  position: relative;
-}
-.track::after {               /* franja de meta: 2 columnas de cuadros */
-  content: "";
-  position: absolute;
-  top: 0; bottom: 0;
-  right: 14%;
-  width: 18px;
-  background: repeating-conic-gradient(#fff 0 25%, #14202b 0 50%) 0 0 / 9px 9px;
-}
-.track span {
-  display: block;
-  height: 2px;
-  background: rgba(255, 255, 255, 0.85);
-  margin-top: 7px;
-}
-.track span:first-child { margin-top: 0; }
+/* silueta de montañas con bruma al pie de la cabecera (y el sendero del logo) */
+.ridges { display: block; width: 100%; height: 96px; margin-top: -10px; }
+.ridge-far { fill: #26394f; }
+.ridge-near { fill: #36506b; }
+.ridge-trail { fill: none; stroke: var(--tartan); stroke-width: 3; stroke-dasharray: 6 5; stroke-linecap: round; }
+.ridge-runner { fill: var(--tartan); stroke: #fff; stroke-width: 2; }
+.ridge-ground { fill: var(--bg); }
 
 /* --- Estructura ------------------------------------------------------ */
 main {
