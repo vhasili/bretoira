@@ -1,0 +1,1919 @@
+/*
+ * Bretoira — análisis y plan de entrenamientos de carrera y trail
+ * Copyright (C) 2026 Javier Casas
+ *
+ * Este programa es software libre: puede redistribuirlo y/o modificarlo bajo
+ * los términos de la Licencia Pública General Affero de GNU (GNU AGPL),
+ * versión 3, publicada por la Free Software Foundation.
+ *
+ * Si modifica este programa o lo usa en otro, el resultado también debe
+ * publicarse con su código fuente bajo esta misma licencia (incluso si solo
+ * se ofrece a otros como servicio web).
+ *
+ * Se distribuye SIN NINGUNA GARANTÍA. Vea el archivo LICENSE para el texto
+ * completo de la licencia (en inglés, versión oficial).
+ *
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
+/* Bretoira — lógica de la interfaz.
+   Todo el análisis pesado (parseo del binario .fit) ocurre en el servidor
+   local (app.py, usando la librería fitparse). Este script solo pinta
+   lo que el servidor devuelve: tablas, mapa y gráfico. */
+
+// En pantallas estrechas (móvil) los gráficos, pensados apaisados para el
+// escritorio, quedan aplastados: les damos una proporción más alta.
+if (window.Chart && window.innerWidth < 700) {
+  Chart.defaults.aspectRatio = 1.4;
+}
+// Gráficos con la tipografía y los colores del tema (también en modo oscuro).
+if (window.Chart) {
+  const css = getComputedStyle(document.documentElement);
+  Chart.defaults.font.family = '"IBM Plex Sans", "Segoe UI", system-ui, sans-serif';
+  Chart.defaults.color = css.getPropertyValue("--muted").trim() || "#5b6b78";
+  Chart.defaults.borderColor = css.getPropertyValue("--border").trim() || "#d5dde3";
+}
+
+// Logo de la cabecera: fijo, y se anima (la niebla se abre) al pasar el ratón.
+document.querySelectorAll(".brand-icon").forEach(img => {
+  img.addEventListener("mouseenter", () => { img.src = img.dataset.anim + "?t=" + Date.now(); });
+  img.addEventListener("mouseleave", () => { img.src = img.dataset.still; });
+});
+
+let currentData = null;
+let currentFileBaseName = "archivo";
+let chartInstance = null;
+let mapInstance = null;
+let powerCurveChartInstance = null;
+let hrZonesChartInstance = null;
+let powerZonesChartInstance = null;
+let historyCharts = {};
+let currentSettings = {};
+
+const $ = (sel) => document.querySelector(sel);
+const $all = (sel) => Array.from(document.querySelectorAll(sel));
+
+const fitInput = $("#fitInput");
+const dropzone = $("#dropzone");
+const fileInfo = $("#fileInfo");
+const fileNameEl = $("#fileName");
+const analyzeBtn = $("#analyzeBtn");
+const loadingEl = $("#loading");
+const errorBox = $("#errorBox");
+const summaryCard = $("#summaryCard");
+
+let selectedFile = null;
+let selectedFiles = [];  // si se eligen varios: se importan todos al historial
+
+fitInput.addEventListener("change", () => {
+  if (fitInput.files.length > 0) selectFiles(Array.from(fitInput.files));
+});
+
+["dragover", "dragenter"].forEach(evt =>
+  dropzone.addEventListener(evt, (e) => {
+    e.preventDefault();
+    dropzone.classList.add("dragover");
+  })
+);
+["dragleave", "drop"].forEach(evt =>
+  dropzone.addEventListener(evt, (e) => {
+    e.preventDefault();
+    dropzone.classList.remove("dragover");
+  })
+);
+dropzone.addEventListener("drop", (e) => {
+  const files = Array.from(e.dataTransfer.files);
+  if (files.length) selectFiles(files);
+});
+
+function selectFiles(files) {
+  const valid = files.filter(f => /\.(fit|zip)$/i.test(f.name));
+  if (!valid.length) {
+    showError("Por favor elegí archivos .fit o los .zip que baja Garmin Connect");
+    return;
+  }
+  errorBox.classList.add("hidden");
+  $("#batchResult").classList.add("hidden");
+  fileInfo.classList.remove("hidden");
+  if (valid.length === 1) {
+    selectedFile = valid[0];
+    selectedFiles = [];
+    fileNameEl.textContent = `${selectedFile.name} (${(selectedFile.size / 1024).toFixed(0)} KB)`;
+    analyzeBtn.textContent = "Analizar archivo";
+  } else {
+    selectedFile = null;
+    selectedFiles = valid;
+    const kb = valid.reduce((t, f) => t + f.size, 0) / 1024;
+    const skipped = files.length - valid.length;
+    fileNameEl.textContent = `${valid.length} archivos (${kb.toFixed(0)} KB)` + (skipped ? ` · ${skipped} ignorado(s) por no ser .fit/.zip` : "");
+    analyzeBtn.textContent = `Importar ${valid.length} archivos al historial`;
+  }
+}
+
+async function importBatch(files) {
+  errorBox.classList.add("hidden");
+  loadingEl.textContent = `⏳ Analizando ${files.length} archivos, puede tardar un poco…`;
+  loadingEl.classList.remove("hidden");
+  const box = $("#batchResult");
+  box.classList.add("hidden");
+  const formData = new FormData();
+  files.forEach(f => formData.append("files", f));
+  try {
+    const resp = await fetch("/api/import-batch", { method: "POST", body: formData });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || "No se pudieron importar los archivos.");
+    const esc = (v) => String(v ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    box.innerHTML = `<p>✅ <strong>${data.saved}</strong> sesión(es) nueva(s) guardada(s) en tu historial
+        · ${data.already} ya estaba(n) · ${data.errors} con error.</p>
+      <div class="table-scroll"><table class="data-table"><thead><tr><th>Fecha</th><th>Archivo</th><th>Deporte</th><th>Distancia</th><th>Duración</th><th>Estado</th></tr></thead><tbody>${
+        data.rows.map(r => `<tr>
+          <td>${esc((r.date || "").substring(0, 16).replace("T", " "))}</td>
+          <td>${esc(r.file)}</td>
+          <td>${esc(r.sport || "")}</td>
+          <td>${r.distance_m ? fmtDistance(r.distance_m) : ""}</td>
+          <td>${r.duration_s ? fmtDuration(r.duration_s) : ""}</td>
+          <td>${r.status === "error" ? "❌ " + esc(r.detail) : esc(r.status)}</td>
+        </tr>`).join("")
+      }</tbody></table></div>`;
+    box.classList.remove("hidden");
+    fileInfo.classList.add("hidden");
+    loadHistory();
+  } catch (err) {
+    showError(err.message);
+  } finally {
+    loadingEl.classList.add("hidden");
+    loadingEl.textContent = "⏳ Procesando archivo, un momento...";
+  }
+}
+
+analyzeBtn.addEventListener("click", async () => {
+  if (selectedFiles.length > 1) return importBatch(selectedFiles);
+  if (!selectedFile) return;
+  errorBox.classList.add("hidden");
+  loadingEl.classList.remove("hidden");
+  summaryCard.classList.add("hidden");
+  $("#saveStatus").textContent = "";
+
+  const formData = new FormData();
+  formData.append("file", selectedFile);
+
+  try {
+    const resp = await fetch("/api/parse", { method: "POST", body: formData });
+    const data = await resp.json();
+    if (!resp.ok) {
+      throw new Error(data.error || "Error desconocido al procesar el archivo.");
+    }
+    currentData = data;
+    currentFileBaseName = selectedFile.name.replace(/\.(fit|zip)$/i, "");
+    renderResults(data);
+  } catch (err) {
+    showError(err.message);
+  } finally {
+    loadingEl.classList.add("hidden");
+  }
+});
+
+/* ---------------- Importar desde enlace de Garmin Connect ----------------
+   Garmin pide iniciar sesión para bajar el .fit, y Bretoira no maneja tu
+   contraseña. Abrimos la descarga en una pestaña nueva de TU navegador (donde
+   ya tenés Garmin abierto); el .zip queda en Descargas y el servidor local lo
+   detecta y lo analiza solo. */
+let garminPollTimer = null;
+
+$("#garminLinkBtn").addEventListener("click", async () => {
+  const statusEl = $("#garminStatus");
+  errorBox.classList.add("hidden");
+  if (garminPollTimer) { clearInterval(garminPollTimer); garminPollTimer = null; }
+
+  let info;
+  statusEl.classList.remove("hidden");
+  statusEl.textContent = "⏳ Buscando la actividad en Garmin Connect…";
+  try {
+    const resp = await fetch("/api/garmin/link", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: $("#garminLinkInput").value }),
+    });
+    info = await resp.json();
+    if (!resp.ok) throw new Error(info.error || "Enlace no válido.");
+  } catch (err) {
+    statusEl.classList.add("hidden");
+    showError(err.message);
+    return;
+  }
+
+  // Cuenta conectada: el servidor ya bajó y analizó la actividad.
+  if (info.status === "ok") {
+    statusEl.innerHTML = `✅ Importado desde ${info.result.imported_from}`;
+    showGarminResult(info.result);
+    return;
+  }
+
+  window.open(info.download_url, "_blank");
+  statusEl.classList.remove("hidden");
+  statusEl.innerHTML = `⏳ Se abrió la descarga de la actividad <strong>${info.activity_id}</strong> en una pestaña nueva.
+    Si Garmin te pide iniciar sesión, hacelo ahí y la descarga empieza sola.
+    Esperando el archivo en <code>${info.downloads_dir}</code>…
+    <br>Si no se abre, <a href="${info.download_url}" target="_blank" rel="noopener">hacé clic acá para descargarlo</a>.`;
+
+  const startedAt = Date.now();
+  garminPollTimer = setInterval(async () => {
+    if (Date.now() - startedAt > 5 * 60 * 1000) {
+      clearInterval(garminPollTimer); garminPollTimer = null;
+      statusEl.innerHTML = `No encontré el archivo en Descargas después de 5 minutos. Si lo bajaste a otra carpeta, arrastrá el .zip al recuadro de arriba.`;
+      return;
+    }
+    try {
+      const resp = await fetch(`/api/garmin/check/${info.activity_id}`);
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || "Error al leer el archivo descargado.");
+      if (data.status !== "ok") return;
+      clearInterval(garminPollTimer); garminPollTimer = null;
+      statusEl.innerHTML = `✅ Importado desde <code>${data.result.imported_from}</code>`;
+      showGarminResult(data.result);
+    } catch (err) {
+      clearInterval(garminPollTimer); garminPollTimer = null;
+      statusEl.classList.add("hidden");
+      showError(err.message);
+    }
+  }, 2000);
+});
+
+function showGarminResult(result) {
+  currentData = result;
+  currentFileBaseName = result.source_file.replace(/\.fit$/i, "");
+  $("#saveStatus").textContent = "";
+  renderResults(result);
+}
+
+/* ---- Cuenta de Garmin Connect (login una vez, se guarda solo el token) ---- */
+function renderGarminAccount(st) {
+  const show = (id, on) => $(id).classList.toggle("hidden", !on);
+  if (!st.library_installed && !st.api_key_configured) {
+    $("#garminAccountState").textContent = "no disponible";
+    $("#garminAccountMsg").textContent = "Falta la librería 'garminconnect': cerrá Bretoira y abrilo de nuevo con iniciar.bat.";
+    show("#garminLoginForm", false); show("#garminMfaForm", false); show("#garminConnectedBox", false);
+    return;
+  }
+  $("#garminAccountState").textContent = st.api_key_configured
+    ? "clave API guardada ✅"
+    : st.connected
+      ? `conectada${st.name ? " (" + st.name + ")" : ""} ✅`
+      : (st.waiting_mfa ? "esperando código de verificación" : "no conectada (opcional)");
+  show("#garminApiKeyForm", !st.api_key_configured);
+  show("#garminApiKeyBox", st.api_key_configured);
+  show("#garminLoginForm", !st.connected && !st.waiting_mfa);
+  show("#garminMfaForm", !st.connected && st.waiting_mfa);
+  show("#garminConnectedBox", st.connected);
+}
+
+async function garminPost(url, body) {
+  const msg = $("#garminAccountMsg");
+  msg.textContent = "⏳ Conectando con Garmin…";
+  try {
+    const resp = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || "Error al conectar con Garmin.");
+    msg.textContent = data.status === "needs_mfa" ? ""
+      : url.endsWith("/apikey") ? "✅ Clave API comprobada con Garmin y guardada."
+      : (data.connected ? "✅ Cuenta conectada." : "");
+    renderGarminAccount(data);
+  } catch (err) {
+    msg.textContent = "❌ " + err.message;
+  }
+}
+
+$("#garminLoginBtn").addEventListener("click", async () => {
+  await garminPost("/api/garmin/login", {
+    email: $("#garminEmail").value.trim(),
+    password: $("#garminPassword").value,
+  });
+  $("#garminPassword").value = "";  // no la dejamos en la página
+});
+$("#garminPassword").addEventListener("keydown", e => { if (e.key === "Enter") $("#garminLoginBtn").click(); });
+$("#garminMfaBtn").addEventListener("click", async () => {
+  await garminPost("/api/garmin/mfa", { code: $("#garminMfaCode").value });
+  $("#garminMfaCode").value = "";
+});
+$("#garminLogoutBtn").addEventListener("click", () => garminPost("/api/garmin/logout"));
+
+/* ---- Sincronización automática de carreras (con clave API) ---- */
+let garminSyncTimer = null;
+let garminLastSeenRun;  // undefined = todavía no se consultó
+
+function renderGarminSync(st) {
+  const bar = $("#garminSyncBar");
+  bar.classList.toggle("hidden", !st.configured);
+  if (!st.configured) return;
+  const when = st.last_run ? ` · última: ${st.last_run.substring(11, 16)}` : "";
+  let text = `🔄 Garmin: ${st.message}${st.running ? "" : when}`;
+  if (st.running && st.progress && st.progress.total) text += ` (${st.progress.done}/${st.progress.total})`;
+  $("#garminMissingBtn").disabled = st.running;
+  if (!st.running && st.imported && st.imported.length) {
+    text += " (" + st.imported.map(a => `${a.date.substring(0, 10)} ${a.name || a.activity_id}`).join(", ") + ")";
+  }
+  if (st.last_error) text += ` ⚠️ ${st.last_error}`;
+  $("#garminSyncText").textContent = text;
+  bar.classList.toggle("error", !!st.last_error);
+  $("#garminSyncBtn").disabled = st.running;
+}
+
+// Mientras sincroniza, pregunta cada 3 s; si no, cada 5 min (por la pasada
+// automática de cada hora). Cuando termina con carreras nuevas, recarga el historial.
+async function pollGarminSync() {
+  clearTimeout(garminSyncTimer);
+  let st;
+  try {
+    st = await (await fetch("/api/garmin/sync")).json();
+  } catch (err) {
+    garminSyncTimer = setTimeout(pollGarminSync, 30 * 1000);
+    return;
+  }
+  renderGarminSync(st);
+  if (!st.configured) return;
+  if (garminLastSeenRun === undefined) {
+    garminLastSeenRun = st.running ? null : st.last_run;
+  } else if (!st.running && st.last_run !== garminLastSeenRun) {
+    garminLastSeenRun = st.last_run;
+    if (st.imported.length) loadHistory();
+  }
+  garminSyncTimer = setTimeout(pollGarminSync, st.running ? 3000 : 5 * 60 * 1000);
+}
+
+$("#garminSyncBtn").addEventListener("click", async () => {
+  const st = await (await fetch("/api/garmin/sync", { method: "POST" })).json();
+  renderGarminSync(st);
+  pollGarminSync();
+});
+
+/* ---- Buscar en Garmin las actividades que faltan en el historial ---- */
+const escHtml = (v) => String(v ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+async function searchGarminMissing() {
+  const panel = $("#garminMissingPanel");
+  const list = $("#garminMissingList");
+  const summary = $("#garminMissingSummary");
+  panel.classList.remove("hidden");
+  $("#garminMissingActions").classList.add("hidden");
+  list.innerHTML = "";
+  summary.textContent = "⏳ Revisando todo tu historial en Garmin Connect…";
+  try {
+    const allTypes = $("#garminMissingAllTypes").checked ? "1" : "0";
+    const allHistory = $("#garminMissingAllHistory").checked ? "1" : "0";
+    const resp = await fetch(`/api/garmin/missing?all_types=${allTypes}&all_history=${allHistory}`);
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || "No se pudo consultar Garmin.");
+    const what = allTypes === "1" ? "actividades" : "carreras";
+    const since = data.since ? ` desde el ${new Date(data.since + "T12:00:00").toLocaleDateString("es-ES")}` : "";
+    summary.textContent = `Garmin tiene ${data.considered} ${what}${since} (de ${data.total_in_garmin} actividades en ese período): `
+      + `${data.already_saved} ya están en tu historial, faltan ${data.missing.length}.`;
+    if (!data.missing.length) { list.innerHTML = "<p>✅ No falta ninguna.</p>"; return; }
+    list.innerHTML = `<div class="table-scroll"><table class="data-table"><thead><tr><th></th><th>Fecha</th><th>Actividad</th><th>Tipo</th><th>Distancia</th><th>Duración</th></tr></thead><tbody>${
+      data.missing.map(a => `<tr>
+        <td><input type="checkbox" class="missing-cb" value="${escHtml(a.activity_id)}" checked></td>
+        <td>${escHtml((a.start_local || "").substring(0, 16))}</td>
+        <td>${escHtml(a.name)}</td>
+        <td>${escHtml(a.type)}</td>
+        <td>${a.distance_m ? fmtDistance(a.distance_m) : ""}</td>
+        <td>${a.duration_s ? fmtDuration(a.duration_s) : ""}</td>
+      </tr>`).join("")
+    }</tbody></table></div>`;
+    list.querySelectorAll(".missing-cb").forEach(cb => cb.addEventListener("change", updateMissingCount));
+    $("#garminMissingActions").classList.remove("hidden");
+    updateMissingCount();
+  } catch (err) {
+    summary.textContent = "❌ " + err.message;
+  }
+}
+
+function updateMissingCount() {
+  const n = $all(".missing-cb").filter(cb => cb.checked).length;
+  $("#garminMissingDownload").textContent = `Descargar seleccionadas (${n})`;
+  $("#garminMissingDownload").disabled = n === 0;
+}
+
+$("#garminMissingBtn").addEventListener("click", searchGarminMissing);
+$("#garminMissingAllTypes").addEventListener("change", searchGarminMissing);
+$("#garminMissingAllHistory").addEventListener("change", searchGarminMissing);
+$("#garminMissingSelectAll").addEventListener("click", () => {
+  const cbs = $all(".missing-cb");
+  const allOn = cbs.every(cb => cb.checked);
+  cbs.forEach(cb => { cb.checked = !allOn; });
+  updateMissingCount();
+});
+$("#garminMissingDownload").addEventListener("click", async () => {
+  const ids = $all(".missing-cb").filter(cb => cb.checked).map(cb => cb.value);
+  if (!ids.length) return;
+  try {
+    const resp = await fetch("/api/garmin/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids }),
+    });
+    const st = await resp.json();
+    if (!resp.ok) throw new Error(st.error || "No se pudo iniciar la descarga.");
+    $("#garminMissingPanel").classList.add("hidden");
+    renderGarminSync(st);
+    pollGarminSync();
+  } catch (err) {
+    $("#garminMissingSummary").textContent = "❌ " + err.message;
+  }
+});
+
+/* ---- Clave API personal de Garmin ---- */
+$("#garminApiKeySaveBtn").addEventListener("click", async () => {
+  await garminPost("/api/garmin/apikey", { key: $("#garminApiKeyInput").value });
+  $("#garminApiKeyInput").value = "";  // no la dejamos en la página
+  pollGarminSync();
+});
+$("#garminApiKeyInput").addEventListener("keydown", e => { if (e.key === "Enter") $("#garminApiKeySaveBtn").click(); });
+$("#garminApiKeyDeleteBtn").addEventListener("click", async () => {
+  const resp = await fetch("/api/garmin/apikey", { method: "DELETE" });
+  $("#garminRecentList").innerHTML = "";
+  $("#garminSyncBar").classList.add("hidden");
+  $("#garminAccountMsg").textContent = "Clave borrada.";
+  renderGarminAccount(await resp.json());
+});
+
+$("#garminRecentBtn").addEventListener("click", async () => {
+  const list = $("#garminRecentList");
+  list.textContent = "⏳ Pidiendo tus actividades a Garmin…";
+  try {
+    const resp = await fetch("/api/garmin/recent");
+    const acts = await resp.json();
+    if (!resp.ok) throw new Error(acts.error || "No se pudo listar.");
+    if (!acts.length) { list.textContent = "Garmin no devolvió actividades."; return; }
+    const esc = (v) => String(v ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    list.innerHTML = `<table class="data-table"><thead><tr><th>Fecha</th><th>Actividad</th><th>Tipo</th><th>Distancia</th><th>Duración</th><th></th></tr></thead><tbody>${
+      acts.map(a => `<tr>
+        <td>${esc((a.start_local || "").substring(0, 16))}</td>
+        <td>${esc(a.name)}</td>
+        <td>${esc(a.type)}</td>
+        <td>${fmtDistance(a.distance_m)}</td>
+        <td>${fmtDuration(a.duration_s)}</td>
+        <td><button class="btn-secondary garmin-import-btn" data-id="${esc(a.activity_id)}">Analizar</button></td>
+      </tr>`).join("")
+    }</tbody></table>`;
+    list.querySelectorAll(".garmin-import-btn").forEach(btn =>
+      btn.addEventListener("click", () => {
+        $("#garminLinkInput").value = btn.dataset.id;
+        $("#garminLinkBtn").click();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      })
+    );
+  } catch (err) {
+    list.textContent = "❌ " + err.message;
+  }
+});
+
+async function loadGarminStatus() {
+  try {
+    const st = await (await fetch("/api/garmin/status")).json();
+    renderGarminAccount(st);
+    if (!st.connected) $("#garminAccount").open = false;
+  } catch (err) {
+    $("#garminAccountState").textContent = "no disponible";
+  }
+}
+
+function showError(msg) {
+  errorBox.textContent = "❌ " + msg;
+  errorBox.classList.remove("hidden");
+}
+
+/* ---------------- Tabs ---------------- */
+$all(".tab-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    $all(".tab-btn").forEach(b => b.classList.remove("active"));
+    $all(".tab-pane").forEach(p => p.classList.remove("active"));
+    btn.classList.add("active");
+    $("#" + btn.dataset.tab).classList.add("active");
+    if (btn.dataset.tab === "mapTab" && mapInstance) {
+      setTimeout(() => mapInstance.invalidateSize(), 50);
+    }
+  });
+});
+
+/* ---------------- Render principal ---------------- */
+function renderResults(data) {
+  summaryCard.classList.remove("hidden");
+  renderExplanation(data);
+  $("#noDataMapMsg").classList.add("hidden");
+  $("#noDataChartMsg").classList.add("hidden");
+  $("#noDataZonesMsg").classList.add("hidden");
+  $("#noDataCurveMsg").classList.add("hidden");
+  $("#noDataTablesMsg").classList.add("hidden");
+
+  renderSummary(data);
+  renderMap(data);
+  renderChart(data);
+  renderZones(data);
+  renderPowerCurve(data);
+  renderTables(data);
+}
+
+function renderSummary(data) {
+  const grid = $("#summaryGrid");
+  const numTypes = Object.keys(data.message_type_counts).length;
+  const recordCount = data.message_type_counts["record"] || 0;
+  const s = data.session_summary || {};
+
+  const lc = data.load_context;
+  const items = [
+    [data.source_file, "Archivo"],
+    [s.sport || "-", "Deporte"],
+    [fmtDuration(s.duration_s), "Duración"],
+    [fmtDistance(s.distance_m), "Distancia"],
+    [fmtNum(s.avg_hr, 0) + (s.avg_hr ? " bpm" : ""), "FC media"],
+    [fmtNum(s.max_hr, 0) + (s.max_hr ? " bpm" : ""), "FC máxima"],
+    [s.avg_power ? fmtNum(s.avg_power, 0) + " W" : "-", "Potencia media"],
+    [s.normalized_power ? fmtNum(s.normalized_power, 0) + " W" : "-", "Potencia normalizada"],
+    [s.avg_cadence_total ? fmtNum(s.avg_cadence_total, 0) + " spm/rpm" : "-", "Cadencia media"],
+    [s.avg_stance_time ? fmtNum(s.avg_stance_time, 0) + " ms" : "-", "GCT medio"],
+    [s.hrv_rmssd_ms ? fmtNum(s.hrv_rmssd_ms, 1) + " ms" : "-", "HRV (RMSSD, sesión)"],
+    [s.ftp_estimate_w ? fmtNum(s.ftp_estimate_w, 0) + " W" : "-", "FTP estimado"],
+    [s.cp_estimate_w ? fmtNum(s.cp_estimate_w, 0) + " W" : "-", "Potencia Crítica (CP)"],
+    [s.w_prime_kj ? fmtNum(s.w_prime_kj, 1) + " kJ" : "-", "W' (reserva anaeróbica)"],
+    [s.tss_estimate ? fmtNum(s.tss_estimate, 0) : "-", "TSS (carga)"],
+    [s.intensity_factor ? fmtNum(s.intensity_factor, 2) : "-", "Factor de intensidad (IF)"],
+    [s.decoupling_pct != null ? fmtNum(s.decoupling_pct, 1) + " %" : "-", "Desacople aeróbico"],
+    [lc ? fmtNum(lc.ctl, 0) : "-", "Forma ese día (CTL)"],
+    [lc ? fmtNum(lc.atl, 0) : "-", "Fatiga ese día (ATL)"],
+    [lc ? fmtSigned(lc.tsb) : "-", "Frescura al llegar (TSB)"],
+    [lc && lc.acwr != null ? fmtNum(lc.acwr, 2) : "-", "ACWR ese día"],
+    [numTypes, "Tipos de mensaje"],
+    [recordCount.toLocaleString("es-AR"), 'Puntos "record"'],
+  ];
+
+  grid.innerHTML = items
+    .map(([value, label]) => `<div class="summary-item"><div class="value">${value}</div><div class="label">${label}</div></div>`)
+    .join("");
+}
+
+function fmtNum(v, decimals) {
+  if (v == null || Number.isNaN(v)) return "-";
+  return Number(v).toLocaleString("es-AR", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+}
+function fmtDuration(seconds) {
+  if (!seconds) return "-";
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = Math.floor(seconds % 60);
+  return h > 0 ? `${h}h ${m}m` : `${m}m ${s}s`;
+}
+function fmtDistance(meters) {
+  if (!meters) return "-";
+  return meters >= 1000 ? `${(meters / 1000).toFixed(2)} km` : `${Math.round(meters)} m`;
+}
+
+/* ---------------- Mapa ---------------- */
+function renderMap(data) {
+  const points = data.record_series
+    .filter(r => r.position_lat_degrees != null && r.position_long_degrees != null)
+    .map(r => [r.position_lat_degrees, r.position_long_degrees]);
+
+  if (points.length === 0) {
+    $("#noMapMsg").classList.remove("hidden");
+    $("#map").classList.add("hidden");
+    return;
+  }
+  $("#noMapMsg").classList.add("hidden");
+  $("#map").classList.remove("hidden");
+
+  if (mapInstance) {
+    mapInstance.remove();
+    mapInstance = null;
+  }
+
+  mapInstance = L.map("map");
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    attribution: "&copy; OpenStreetMap contributors",
+    maxZoom: 19,
+  }).addTo(mapInstance);
+
+  const polyline = L.polyline(points, { color: "#2563eb", weight: 4 }).addTo(mapInstance);
+  L.marker(points[0]).addTo(mapInstance).bindPopup("Inicio");
+  L.marker(points[points.length - 1]).addTo(mapInstance).bindPopup("Fin");
+  mapInstance.fitBounds(polyline.getBounds(), { padding: [20, 20] });
+}
+
+/* ---------------- Gráfico ---------------- */
+const CHART_METRIC_CANDIDATES = [
+  { key: "heart_rate", label: "Frecuencia cardíaca (bpm)", color: "#dc2626" },
+  { key: "power", label: "Potencia (W)", color: "#059669" },
+  { key: "cadence_total", label: "Cadencia (ambos pies/pedaleo)", color: "#7c3aed" },
+  { key: "cadence", label: "Cadencia cruda (mono-pie, sin corregir)", color: "#a78bfa" },
+  { key: "enhanced_speed", label: "Velocidad (m/s)", color: "#2563eb" },
+  { key: "speed", label: "Velocidad (m/s)", color: "#2563eb" },
+  { key: "enhanced_altitude", label: "Altitud (m)", color: "#d97706" },
+  { key: "altitude", label: "Altitud (m)", color: "#d97706" },
+  { key: "aerobic_efficiency_smoothed", label: "Eficiencia aeróbica (suavizada)", color: "#16a34a" },
+  { key: "stance_time", label: "Tiempo de contacto GCT (ms)", color: "#b91c1c" },
+  { key: "stance_time_percent", label: "GCT (% del ciclo)", color: "#f97316" },
+  { key: "vertical_oscillation", label: "Oscilación vertical", color: "#0d9488" },
+  { key: "vertical_ratio", label: "Ratio vertical (%)", color: "#0891b2" },
+  { key: "step_length", label: "Longitud de zancada", color: "#4338ca" },
+  { key: "enhanced_respiration_rate", label: "Frecuencia respiratoria", color: "#be185d" },
+  { key: "stamina", label: "Stamina / Body battery", color: "#65a30d" },
+  { key: "body_battery", label: "Body battery", color: "#65a30d" },
+  { key: "grade_adjusted_speed", label: "Velocidad ajustada a pendiente", color: "#1d4ed8" },
+  { key: "temperature", label: "Temperatura (°C)", color: "#0891b2" },
+];
+
+function renderChart(data) {
+  const records = data.record_series || [];
+  if (records.length === 0) {
+    $("#noChartMsg").classList.remove("hidden");
+    $("#metricsChart").classList.add("hidden");
+    $("#chartControls").innerHTML = "";
+    return;
+  }
+  $("#noChartMsg").classList.add("hidden");
+  $("#metricsChart").classList.remove("hidden");
+
+  const availableMetrics = CHART_METRIC_CANDIDATES.filter(m =>
+    records.some(r => typeof r[m.key] === "number")
+  );
+  // evita duplicar "velocidad" o "altitud" si vienen las versiones enhanced y normal juntas
+  const seen = new Set();
+  const metrics = availableMetrics.filter(m => {
+    if (seen.has(m.label)) return false;
+    seen.add(m.label);
+    return true;
+  });
+
+  const labels = records.map((r, i) => {
+    if (r.timestamp) return r.timestamp;
+    return i;
+  });
+
+  const controls = $("#chartControls");
+  controls.innerHTML = metrics
+    .map((m, i) => `
+      <label>
+        <input type="checkbox" data-idx="${i}" ${i < 3 ? "checked" : ""}>
+        <span style="color:${m.color}">●</span> ${m.label}
+      </label>
+    `).join("");
+
+  function buildDatasets() {
+    return metrics
+      .map((m, i) => ({ m, i }))
+      .filter(({ i }) => controls.querySelector(`input[data-idx="${i}"]`).checked)
+      .map(({ m }) => ({
+        label: m.label,
+        data: records.map(r => (typeof r[m.key] === "number" ? r[m.key] : null)),
+        borderColor: m.color,
+        backgroundColor: m.color,
+        pointRadius: 0,
+        borderWidth: 1.5,
+        tension: 0.15,
+        yAxisID: m.label,
+      }));
+  }
+
+  function draw() {
+    const datasets = buildDatasets();
+    if (chartInstance) chartInstance.destroy();
+    chartInstance = new Chart($("#metricsChart"), {
+      type: "line",
+      data: { labels, datasets },
+      options: {
+        responsive: true,
+        animation: false,
+        interaction: { mode: "index", intersect: false },
+        scales: {
+          x: { ticks: { maxTicksLimit: 10 }, title: { display: true, text: "Tiempo / punto" } },
+        },
+      },
+    });
+  }
+
+  controls.querySelectorAll("input[type=checkbox]").forEach(cb =>
+    cb.addEventListener("change", draw)
+  );
+  draw();
+}
+
+/* ---------------- Zonas (FC y potencia) ---------------- */
+function renderZones(data) {
+  $("#zonesContent").classList.remove("hidden");
+
+  if (hrZonesChartInstance) { hrZonesChartInstance.destroy(); hrZonesChartInstance = null; }
+  if (powerZonesChartInstance) { powerZonesChartInstance.destroy(); powerZonesChartInstance = null; }
+
+  if (data.hr_zones && data.hr_zones.length) {
+    $("#noHrZonesMsg").classList.add("hidden");
+    $("#hrZonesChart").classList.remove("hidden");
+    hrZonesChartInstance = new Chart($("#hrZonesChart"), {
+      type: "bar",
+      data: {
+        labels: data.hr_zones.map(z => z.zone),
+        datasets: [{
+          label: "Minutos en zona",
+          data: data.hr_zones.map(z => Math.round(z.seconds / 60 * 10) / 10),
+          backgroundColor: ["#93c5fd", "#4ade80", "#facc15", "#fb923c", "#ef4444"],
+        }],
+      },
+      options: { responsive: true, animation: false, plugins: { legend: { display: false } } },
+    });
+  } else {
+    $("#noHrZonesMsg").classList.remove("hidden");
+    $("#hrZonesChart").classList.add("hidden");
+  }
+
+  if (data.power_zones && data.power_zones.length) {
+    $("#noPowerZonesMsg").classList.add("hidden");
+    $("#powerZonesChart").classList.remove("hidden");
+    powerZonesChartInstance = new Chart($("#powerZonesChart"), {
+      type: "bar",
+      data: {
+        labels: data.power_zones.map(z => z.zone),
+        datasets: [{
+          label: "Minutos en zona",
+          data: data.power_zones.map(z => Math.round(z.seconds / 60 * 10) / 10),
+          backgroundColor: ["#bbf7d0", "#86efac", "#fde047", "#fdba74", "#fca5a5", "#f87171", "#dc2626"],
+        }],
+      },
+      options: { responsive: true, animation: false, plugins: { legend: { display: false } } },
+    });
+  } else {
+    $("#noPowerZonesMsg").classList.remove("hidden");
+    $("#powerZonesChart").classList.add("hidden");
+  }
+}
+
+/* ---------------- Curva de duración de potencia ---------------- */
+const DURATION_LABELS = {
+  1: "1s", 5: "5s", 10: "10s", 30: "30s", 60: "1min", 120: "2min",
+  300: "5min", 600: "10min", 1200: "20min", 1800: "30min", 3600: "60min", 5400: "90min",
+};
+
+function renderPowerCurve(data) {
+  const curve = data.power_curve || [];
+  const cpBox = $("#cpBox");
+
+  if (curve.length === 0) {
+    $("#noCurveMsg").classList.remove("hidden");
+    $("#powerCurveChart").classList.add("hidden");
+    cpBox.classList.add("hidden");
+    return;
+  }
+  $("#noCurveMsg").classList.add("hidden");
+  $("#powerCurveChart").classList.remove("hidden");
+
+  const hist = data.historical_power_curve || {};
+  const histByDuration = Object.fromEntries((hist.best_curve || []).map(p => [p.duration_s, p.watts]));
+  const datasets = [{
+    label: "Esta sesión (W)",
+    data: curve.map(p => p.watts),
+    borderColor: "#059669",
+    backgroundColor: "#059669",
+    tension: 0.2,
+  }];
+  if (hist.best_curve && hist.best_curve.length && hist.sessions_used > 1) {
+    datasets.push({
+      label: `Tu curva actual: últimos ${hist.window_days} días (${hist.sessions_used} sesiones)`,
+      data: curve.map(p => histByDuration[p.duration_s] ?? null),
+      borderColor: "#7c3aed",
+      backgroundColor: "#7c3aed",
+      borderDash: [5, 3],
+      tension: 0.2,
+    });
+  }
+
+  if (powerCurveChartInstance) powerCurveChartInstance.destroy();
+  powerCurveChartInstance = new Chart($("#powerCurveChart"), {
+    type: "line",
+    data: {
+      labels: curve.map(p => DURATION_LABELS[p.duration_s] || `${p.duration_s}s`),
+      datasets,
+    },
+    options: {
+      responsive: true,
+      animation: false,
+      interaction: { mode: "index", intersect: false },
+      plugins: { legend: { display: datasets.length > 1 } },
+      scales: { x: { title: { display: true, text: "Duración" } }, y: { title: { display: true, text: "Vatios" } } },
+    },
+  });
+
+  const s = data.session_summary || {};
+  cpBox.classList.remove("hidden");
+  if (s.cp_estimate_w) {
+    cpBox.classList.remove("warn");
+    cpBox.innerHTML = `Potencia Crítica (CP) de <strong>esta sesión</strong>: <strong>${fmtNum(s.cp_estimate_w, 0)} W</strong>
+      · W' (reserva anaeróbica): <strong>${fmtNum(s.w_prime_kj, 1)} kJ</strong>
+      ${s.cp_r_squared != null ? `· ajuste R²=${fmtNum(s.cp_r_squared, 2)}` : ""}
+      <br><span class="small muted">Calculado con el modelo de 2 parámetros (CP = pendiente de trabajo vs. tiempo, entre 2 y 20 min de esta actividad). Guardá varias sesiones y mirá la pestaña Historial para una estimación de CP más robusta, calculada con tus sesiones de las últimas semanas.</span>`;
+  } else {
+    cpBox.classList.add("warn");
+    cpBox.innerHTML = `No hay suficientes esfuerzos entre 2 y 20 minutos en esta sesión para estimar la Potencia Crítica (CP).
+      <br><span class="small">Guardá esta sesión en tu <strong>Historial</strong>: ahí la CP se calcula combinando tus sesiones de las últimas semanas (ventana configurable), no solo esta.</span>`;
+  }
+
+  const records = (hist.session_vs_best || []).filter(p => p.is_new_record && p.previous_best_watts != null);
+  if (records.length) {
+    cpBox.innerHTML += `<br>🏆 Superaste tu nivel de los últimos ${hist.window_days} días en: <strong>${records
+      .map(p => `${DURATION_LABELS[p.duration_s] || p.duration_s + "s"} (${fmtNum(p.session_watts, 0)} W)`)
+      .join(", ")}</strong>`;
+  }
+}
+
+/* ---------------- Tablas por tipo de mensaje ---------------- */
+const ROWS_PER_PAGE = 10;
+
+function renderTables(data) {
+  const container = $("#messageTypesList");
+  container.innerHTML = "";
+
+  // Agrupamos los mensajes por tipo, en el orden en que aparece cada tipo por primera vez.
+  const grouped = {};
+  const order = [];
+  data.messages.forEach(msg => {
+    if (!grouped[msg.message_type]) {
+      grouped[msg.message_type] = [];
+      order.push(msg.message_type);
+    }
+    grouped[msg.message_type].push(msg);
+  });
+
+  order.forEach((typeName, idx) => {
+    const rows = grouped[typeName];
+    const block = document.createElement("div");
+    block.className = "msg-type-block" + (idx === 0 ? " open" : "");
+
+    const header = document.createElement("div");
+    header.className = "msg-type-header";
+    header.innerHTML = `<span>${typeName}</span><span class="count">${rows.length} fila${rows.length === 1 ? "" : "s"}</span>`;
+    header.addEventListener("click", () => block.classList.toggle("open"));
+
+    const body = document.createElement("div");
+    body.className = "msg-type-body";
+
+    let page = 0;
+    const totalPages = Math.max(1, Math.ceil(rows.length / ROWS_PER_PAGE));
+
+    function renderPage() {
+      const start = page * ROWS_PER_PAGE;
+      const pageRows = rows.slice(start, start + ROWS_PER_PAGE);
+      body.innerHTML = "";
+      body.appendChild(buildTable(pageRows));
+
+      if (totalPages > 1) {
+        const pager = document.createElement("div");
+        pager.className = "pager";
+        pager.innerHTML = `
+          <button ${page === 0 ? "disabled" : ""} data-dir="-1">‹ Anterior</button>
+          <span>Página ${page + 1} de ${totalPages}</span>
+          <button ${page === totalPages - 1 ? "disabled" : ""} data-dir="1">Siguiente ›</button>
+        `;
+        pager.querySelectorAll("button").forEach(b =>
+          b.addEventListener("click", (e) => {
+            e.stopPropagation();
+            page += parseInt(b.dataset.dir, 10);
+            renderPage();
+          })
+        );
+        body.appendChild(pager);
+      }
+    }
+    renderPage();
+
+    block.appendChild(header);
+    block.appendChild(body);
+    container.appendChild(block);
+  });
+}
+
+function buildTable(messages) {
+  // Reunimos todas las columnas (campos) que aparecen en este grupo de mensajes.
+  const columns = [];
+  const seen = new Set();
+  messages.forEach(msg => {
+    Object.keys(msg.fields).forEach(name => {
+      if (!seen.has(name)) {
+        seen.add(name);
+        columns.push(name);
+      }
+    });
+  });
+
+  const table = document.createElement("table");
+  table.className = "data-table";
+
+  const thead = document.createElement("thead");
+  thead.innerHTML = "<tr>" + columns.map(c => `<th>${c}</th>`).join("") + "</tr>";
+  table.appendChild(thead);
+
+  const tbody = document.createElement("tbody");
+  messages.forEach(msg => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = columns.map(c => {
+      const field = msg.fields[c];
+      return `<td>${formatFieldValue(field)}</td>`;
+    }).join("");
+    tbody.appendChild(tr);
+  });
+  table.appendChild(tbody);
+
+  return table;
+}
+
+function formatFieldValue(field) {
+  if (field == null) return "";
+  if (Array.isArray(field)) {
+    return field.map(f => formatFieldValue(f)).join(" | ");
+  }
+  if (typeof field === "object" && "value" in field) {
+    let v = field.value;
+    if (v == null) return "-";
+    if (Array.isArray(v)) v = v.join(", ");
+    return field.units ? `${v} ${field.units}` : String(v);
+  }
+  return String(field);
+}
+
+/* ---------------- Descargas ---------------- */
+$("#downloadJsonBtn").addEventListener("click", () => {
+  if (!currentData) return;
+  downloadBlob(
+    JSON.stringify(currentData, null, 2),
+    `${currentFileBaseName}.json`,
+    "application/json"
+  );
+});
+
+$("#downloadCsvBtn").addEventListener("click", () => {
+  if (!currentData) return;
+  const csv = buildCsv(currentData);
+  downloadBlob(csv, `${currentFileBaseName}.csv`, "text/csv");
+});
+
+function buildCsv(data) {
+  // Igual criterio que el script fit_to_csv.py: una fila por mensaje,
+  // con todas las columnas de todos los tipos (columnas vacías donde no aplique).
+  const columns = ["message_type"];
+  const seen = new Set(["message_type"]);
+  data.messages.forEach(msg => {
+    Object.keys(msg.fields).forEach(name => {
+      if (!seen.has(name)) {
+        seen.add(name);
+        columns.push(name);
+      }
+    });
+  });
+
+  const escape = (v) => {
+    const s = v == null ? "" : String(v);
+    if (/[",\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+    return s;
+  };
+
+  const lines = [columns.map(escape).join(",")];
+  data.messages.forEach(msg => {
+    const row = columns.map(col => {
+      if (col === "message_type") return msg.message_type;
+      const field = msg.fields[col];
+      if (field == null) return "";
+      if (Array.isArray(field)) return field.map(f => f.value).join(" | ");
+      return field.value != null ? field.value : "";
+    });
+    lines.push(row.map(escape).join(","));
+  });
+
+  return lines.join("\n");
+}
+
+function downloadBlob(content, filename, mime) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+/* =====================================================================
+   HISTORIAL — configuración, guardado de sesiones y comparación entre
+   entrenamientos (eficiencia aeróbica, FC, potencia, biomecánica, HRV,
+   evolución de FTP y carga de entrenamiento / PMC).
+   ===================================================================== */
+
+$("#saveSessionBtn").addEventListener("click", async () => {
+  if (!currentData || !currentData.session_summary) return;
+  const statusEl = $("#saveStatus");
+  statusEl.textContent = "Guardando...";
+  try {
+    const resp = await fetch("/api/sessions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(currentData.session_summary),
+    });
+    const result = await resp.json();
+    if (!resp.ok) throw new Error(result.error || "No se pudo guardar.");
+    statusEl.textContent = result.already_saved ? "ℹ️ Esta sesión ya estaba en tu historial (no se duplicó)." : "✅ Guardada en tu historial.";
+    await loadHistory();
+  } catch (err) {
+    statusEl.textContent = "❌ " + err.message;
+  }
+});
+
+/* ---- Configuración (FTP / FC máx / FC reposo) ---- */
+async function loadSettings() {
+  try {
+    const resp = await fetch("/api/settings");
+    currentSettings = await resp.json();
+    $("#settingFtp").value = currentSettings.ftp || "";
+    $("#settingMaxHr").value = currentSettings.max_hr || "";
+    $("#settingRestHr").value = currentSettings.rest_hr || "";
+    $("#settingPowerWindow").value = currentSettings.power_window_days || "";
+  } catch (err) {
+    console.error("No se pudo cargar la configuración", err);
+  }
+}
+
+$("#saveSettingsBtn").addEventListener("click", async () => {
+  const payload = {
+    ftp: $("#settingFtp").value || null,
+    max_hr: $("#settingMaxHr").value || null,
+    rest_hr: $("#settingRestHr").value || null,
+    power_window_days: $("#settingPowerWindow").value || null,
+  };
+  const resp = await fetch("/api/settings", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  currentSettings = await resp.json();
+  loadHistory();
+  $("#saveSettingsBtn").textContent = "✅ Guardado";
+  setTimeout(() => { $("#saveSettingsBtn").textContent = "Guardar configuración"; }, 1500);
+});
+
+/* ---- Carga y render del historial ---- */
+async function loadHistory() {
+  const [sessionsResp, pmcResp, cpResp, hrvResp, loadResp] = await Promise.all([
+    fetch("/api/sessions"),
+    fetch("/api/pmc"),
+    fetch("/api/critical-power"),
+    fetch("/api/hrv-trend"),
+    fetch("/api/load"),
+  ]);
+  const sessions = await sessionsResp.json();
+  const pmc = await pmcResp.json();
+  const load = await loadResp.json();
+  const cpHistory = await cpResp.json();
+  const hrvTrend = await hrvResp.json();
+
+  if (!sessions.length) {
+    $("#noHistoryMsg").classList.remove("hidden");
+    $("#historyContent").classList.add("hidden");
+    return;
+  }
+  $("#noHistoryMsg").classList.add("hidden");
+  $("#historyContent").classList.remove("hidden");
+
+  renderHistoryTable(sessions);
+  renderHistoryCharts(sessions, pmc);
+  renderLoadPanel(load);
+  renderLoadCharts(load);
+  renderCriticalPowerHistory(cpHistory);
+  renderHrvTrend(hrvTrend);
+}
+
+const MONTH_COLORS = ["#d1d5db", "#a5b4fc", "#818cf8", "#6366f1", "#4f46e5", "#059669"];
+
+function renderPowerCurveBlocks(blocks) {
+  const labels = Array.from(
+    new Set(blocks.flatMap(b => b.curve.map(p => p.duration_s)))
+  ).sort((a, b) => a - b);
+
+  const datasets = blocks.map((b, i) => {
+    const byDuration = Object.fromEntries(b.curve.map(p => [p.duration_s, p.watts]));
+    const isLast = i === blocks.length - 1;
+    return {
+      label: b.block,
+      data: labels.map(d => byDuration[d] ?? null),
+      borderColor: MONTH_COLORS[i % MONTH_COLORS.length],
+      backgroundColor: MONTH_COLORS[i % MONTH_COLORS.length],
+      borderWidth: isLast ? 3 : 1.5,
+      tension: 0.2,
+      spanGaps: true,
+    };
+  });
+
+  historyCharts.powerCurveBlocks = new Chart($("#powerCurveBlocksChart"), {
+    type: "line",
+    data: { labels: labels.map(d => DURATION_LABELS[d] || `${d}s`), datasets },
+    options: {
+      responsive: true,
+      animation: false,
+      scales: { y: { title: { display: true, text: "Vatios" } } },
+    },
+  });
+}
+
+function renderHrvTrend(trend) {
+  if (!trend.length) return;
+  historyCharts.hrvTrend = new Chart($("#hrvTrendChart"), {
+    type: "line",
+    data: {
+      labels: trend.map(p => p.date),
+      datasets: [
+        { label: "HRV por sesión (ms)", data: trend.map(p => p.hrv), borderColor: "#cbd5e1", backgroundColor: "#cbd5e1", pointRadius: 2, borderWidth: 1, tension: 0.1 },
+        { label: "Media móvil 7 días", data: trend.map(p => p.hrv_7d_avg), borderColor: "#0891b2", backgroundColor: "#0891b2", pointRadius: 0, borderWidth: 2, tension: 0.25 },
+        { label: "Media móvil 28 días", data: trend.map(p => p.hrv_28d_avg), borderColor: "#c2410c", backgroundColor: "#c2410c", pointRadius: 0, borderWidth: 2, tension: 0.25, borderDash: [5, 3] },
+      ],
+    },
+    options: {
+      responsive: true,
+      animation: false,
+      interaction: { mode: "index", intersect: false },
+      scales: { y: { title: { display: true, text: "ms" } } },
+    },
+  });
+}
+
+function renderCriticalPowerHistory(cp) {
+  const box = $("#cpCurrentBox");
+  if (cp.current) {
+    box.classList.remove("warn");
+    box.innerHTML = `Tu <strong>Potencia Crítica actual</strong> (últimos ${cp.window_days} días hasta tu última sesión, ${cp.sessions_used} sesión${cp.sessions_used === 1 ? "" : "es"}):
+      <strong>${fmtNum(cp.current.cp_w, 0)} W</strong> · W': <strong>${fmtNum(cp.current.w_prime_kj, 1)} kJ</strong>
+      · ajuste R²=${fmtNum(cp.current.r_squared, 2)}`;
+  } else {
+    box.classList.add("warn");
+    box.innerHTML = `No hay suficientes datos combinados entre 2 y 20 minutos en los últimos ${cp.window_days} días para estimar la Potencia Crítica. Guardá sesiones con esfuerzos en ese rango de duración (series, tempo, contrarreloj) para que se pueda calcular.`;
+  }
+
+  historyCharts.cpEvolution = new Chart($("#cpEvolutionChart"), {
+    type: "line",
+    data: {
+      labels: cp.evolution.map(p => p.date),
+      datasets: [{
+        label: "CP estimado (W)",
+        data: cp.evolution.map(p => p.cp_w),
+        borderColor: "#059669",
+        backgroundColor: "#059669",
+        tension: 0.2,
+      }],
+    },
+    options: {
+      responsive: true,
+      animation: false,
+      plugins: { legend: { display: false } },
+      scales: { y: { title: { display: true, text: "Vatios" } } },
+    },
+  });
+
+  historyCharts.cpBestCurve = new Chart($("#cpBestCurveChart"), {
+    type: "line",
+    data: {
+      labels: cp.best_curve.map(p => DURATION_LABELS[p.duration_s] || `${p.duration_s}s`),
+      datasets: [{
+        label: `Mejor potencia en los últimos ${cp.window_days} días (W)`,
+        data: cp.best_curve.map(p => p.watts),
+        borderColor: "#7c3aed",
+        backgroundColor: "#7c3aed",
+        tension: 0.2,
+      }],
+    },
+    options: {
+      responsive: true,
+      animation: false,
+      plugins: { legend: { display: false } },
+      scales: { y: { title: { display: true, text: "Vatios" } } },
+    },
+  });
+
+  if (cp.blocks && cp.blocks.length) {
+    renderPowerCurveBlocks(cp.blocks);
+  }
+}
+
+function renderHistoryTable(sessions) {
+  const wrap = $("#historyTableWrap");
+  const rows = sessions.slice().reverse(); // más reciente primero
+  const table = document.createElement("table");
+  table.className = "data-table";
+  table.innerHTML = `
+    <thead><tr>
+      <th></th><th>Fecha</th><th>Archivo</th><th>Deporte</th><th>Duración</th><th>Distancia</th>
+      <th>FC media</th><th>Potencia media</th><th>Eficiencia</th><th>HRV</th><th>TSS</th><th>IF</th><th>Desacople</th><th></th><th></th><th></th><th></th>
+    </tr></thead>
+  `;
+  const tbody = document.createElement("tbody");
+  rows.forEach(s => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td><input type="checkbox" class="session-select" value="${s.id}" aria-label="Elegir esta sesión para el prompt" ${selectedSessionIds.has(String(s.id)) ? "checked" : ""}></td>
+      <td>${s.activity_date ? s.activity_date.substring(0, 10) : "-"}</td>
+      <td>${s.source_file || "-"}</td>
+      <td>${s.sport || "-"}</td>
+      <td>${fmtDuration(s.duration_s)}</td>
+      <td>${fmtDistance(s.distance_m)}</td>
+      <td>${fmtNum(s.avg_hr, 0)}</td>
+      <td>${s.avg_power ? fmtNum(s.avg_power, 0) + " W" : "-"}</td>
+      <td>${s.aerobic_efficiency_avg ? fmtNum(s.aerobic_efficiency_avg, 2) : "-"}</td>
+      <td>${s.hrv_rmssd_ms ? fmtNum(s.hrv_rmssd_ms, 1) : "-"}</td>
+      <td title="${escHtml(s.tss_method || "")}">${s.tss_estimate ? fmtNum(s.tss_estimate, 0) : "-"}</td>
+      <td>${s.intensity_factor ? fmtNum(s.intensity_factor, 2) : "-"}</td>
+      <td>${s.decoupling_pct != null ? fmtNum(s.decoupling_pct, 1) + " %" : "-"}</td>
+      <td><button data-id="${s.id}" class="btn-secondary view-session-btn" title="Ver el análisis completo y la explicación">Ver</button></td>
+      <td><button data-id="${s.id}" class="btn-secondary ai-prompt-btn" title="Prompt anónimo con los datos de esta sesión para pegar en una IA">Prompt IA</button></td>
+      <td><button data-id="${s.id}" class="btn-secondary coach-json-btn" title="JSON compacto para pasarle a una IA entrenadora">JSON IA</button></td>
+      <td><button data-id="${s.id}" class="btn-secondary delete-session-btn">Borrar</button></td>
+    `;
+    tbody.appendChild(tr);
+  });
+  table.appendChild(tbody);
+  wrap.innerHTML = "";
+  wrap.appendChild(table);
+
+  wrap.querySelectorAll(".view-session-btn").forEach(btn =>
+    btn.addEventListener("click", () => openSavedSession(btn.dataset.id, btn))
+  );
+  wrap.querySelectorAll(".session-select").forEach(cb => cb.addEventListener("change", () => {
+    if (cb.checked) selectedSessionIds.add(cb.value); else selectedSessionIds.delete(cb.value);
+    updateSelectedCount();
+  }));
+  updateSelectedCount();
+  wrap.querySelectorAll(".ai-prompt-btn").forEach(btn =>
+    btn.addEventListener("click", () => withBusy(btn, "⏳", () => openAiPrompt(`/api/sessions/${btn.dataset.id}/ai-prompt`, "Prompt de esta sesión para tu entrenador IA")))
+  );
+  wrap.querySelectorAll(".coach-json-btn").forEach(btn =>
+    btn.addEventListener("click", () => downloadCoachJson(btn.dataset.id, btn))
+  );
+  wrap.querySelectorAll(".delete-session-btn").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      await fetch(`/api/sessions/${btn.dataset.id}`, { method: "DELETE" });
+      loadHistory();
+    });
+  });
+}
+
+$("#dedupeBtn").addEventListener("click", async () => {
+  const statusEl = $("#dedupeStatus");
+  statusEl.textContent = "Buscando duplicados…";
+  try {
+    const resp = await fetch("/api/sessions/duplicates", { method: "DELETE" });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || "No se pudo limpiar.");
+    const n = data.removed.length;
+    statusEl.textContent = n
+      ? `✅ Se borraron ${n} sesión${n === 1 ? "" : "es"} repetida${n === 1 ? "" : "s"} (`
+        + data.removed.map(r => (r.activity_date || "").substring(0, 10)).join(", ")
+        + "). Copia de seguridad en data/history_backup_antes_duplicados.db."
+      : "No hay sesiones duplicadas.";
+    if (n) loadHistory();
+  } catch (err) {
+    statusEl.textContent = "❌ " + err.message;
+  }
+});
+
+/* ---- Prompt anónimo para pegar en una IA ---- */
+const selectedSessionIds = new Set();  // sesiones marcadas en la tabla del historial
+
+function updateSelectedCount() {
+  const valid = new Set($all(".session-select").map(cb => cb.value));
+  [...selectedSessionIds].forEach(id => { if (!valid.has(id)) selectedSessionIds.delete(id); });
+  const n = selectedSessionIds.size;
+  const btn = $("#aiPromptSelectedBtn");
+  btn.textContent = `🤖 Prompt con las marcadas (${n})`;
+  btn.disabled = n === 0;
+}
+
+$("#selectAllSessionsBtn").addEventListener("click", () => {
+  const cbs = $all(".session-select");
+  const allOn = cbs.length && cbs.every(cb => cb.checked);
+  cbs.forEach(cb => {
+    cb.checked = !allOn;
+    if (cb.checked) selectedSessionIds.add(cb.value); else selectedSessionIds.delete(cb.value);
+  });
+  updateSelectedCount();
+});
+
+$("#aiPromptSelectedBtn").addEventListener("click", (e) => withBusy(e.currentTarget, "⏳ Preparando…", async () => {
+  try {
+    const ids = [...selectedSessionIds].map(Number);
+    const resp = await fetch("/api/ai-prompt/sessions", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || "No se pudo generar el prompt.");
+    const title = data.sessions === 1 ? "Prompt de esta sesión para tu entrenador IA" : `Prompt de ${data.sessions} sesiones para tu entrenador IA`;
+    showAiPrompt(data.prompt, title);
+    if (data.summary_only) {
+      $("#aiPromptInfo").textContent += ` · ${data.summary_only} sesión(es) solo con resumen (sin archivo original)`;
+    }
+  } catch (err) {
+    showError(err.message);
+    errorBox.scrollIntoView({ behavior: "smooth" });
+  }
+}));
+function showAiPrompt(text, title) {
+  $("#aiPromptTitle").textContent = title;
+  $("#aiPromptText").value = text;
+  $("#aiPromptInfo").textContent = `${text.length.toLocaleString("es-ES")} caracteres`;
+  $("#aiPromptCopyBtn").textContent = "Copiar prompt";
+  $("#aiPromptDialog").showModal();
+  $("#aiPromptText").scrollTop = 0;
+}
+
+async function openAiPrompt(url, title) {
+  try {
+    const resp = await fetch(url);
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || "No se pudo generar el prompt.");
+    showAiPrompt(data.prompt, title);
+  } catch (err) {
+    showError(err.message);
+    errorBox.scrollIntoView({ behavior: "smooth" });
+  }
+}
+
+$("#aiPromptCopyBtn").addEventListener("click", async () => {
+  const ta = $("#aiPromptText");
+  try {
+    await navigator.clipboard.writeText(ta.value);
+  } catch (e) {
+    ta.select();
+    document.execCommand("copy");
+  }
+  $("#aiPromptCopyBtn").textContent = "✅ Copiado";
+});
+
+$("#aiPromptCurrentBtn").addEventListener("click", () => {
+  if (!currentData || !currentData.ai_prompt) {
+    showError("Analizá un archivo (o abrí una sesión guardada) para generar su prompt.");
+    return;
+  }
+  showAiPrompt(currentData.ai_prompt, "Prompt de esta sesión para tu entrenador IA");
+});
+
+$("#aiPromptGeneralBtn").addEventListener("click", (e) =>
+  withBusy(e.currentTarget, "⏳", () => openAiPrompt("/api/ai-prompt/general", "Prompt de tu estado general para tu entrenador IA"))
+);
+
+/* ---- Sesión guardada: ver análisis + explicación, y JSON para IA ---- */
+function renderExplanation(data) {
+  const box = $("#explanationBox");
+  if (!data.explanation || !data.explanation.length) { box.classList.add("hidden"); return; }
+  $("#explanationList").innerHTML = data.explanation.map(l => `<li>${escHtml(l)}</li>`).join("");
+  $("#loadedFrom").textContent = data.loaded_from ? `Sesión guardada, cargada desde: ${data.loaded_from}.` : "";
+  box.classList.remove("hidden");
+}
+
+async function withBusy(btn, label, fn) {
+  const old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = label;
+  try { await fn(); } finally { btn.disabled = false; btn.textContent = old; }
+}
+
+async function openSavedSession(id, btn) {
+  await withBusy(btn, "⏳", async () => {
+    try {
+      const resp = await fetch(`/api/sessions/${id}/analysis`);
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || "No se pudo abrir la sesión.");
+      errorBox.classList.add("hidden");
+      currentData = data;
+      currentFileBaseName = (data.source_file || "sesion").replace(/\.fit$/i, "");
+      $("#saveStatus").textContent = "";
+      renderResults(data);
+      $all(".tab-btn").find(b => b.dataset.tab === "mapTab").click();
+      summaryCard.scrollIntoView({ behavior: "smooth" });
+    } catch (err) {
+      showError(err.message);
+      errorBox.scrollIntoView({ behavior: "smooth" });
+    }
+  });
+}
+
+async function downloadCoachJson(id, btn) {
+  await withBusy(btn, "⏳", async () => {
+    try {
+      const resp = await fetch(`/api/sessions/${id}/coach-json`);
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        throw new Error(err.error || "No se pudo generar el JSON.");
+      }
+      const name = (resp.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/);
+      downloadBlob(await resp.text(), name ? name[1] : `sesion_${id}_IA.json`, "application/json");
+    } catch (err) {
+      showError(err.message);
+      errorBox.scrollIntoView({ behavior: "smooth" });
+    }
+  });
+}
+
+/* ---- Estado de carga y fatiga (Historial) ---- */
+function fmtSigned(v, d = 0) {
+  if (v == null) return "-";
+  return (v > 0 ? "+" : "") + fmtNum(v, d);
+}
+
+function loadCard(value, label, hint, tone) {
+  return `<div class="load-card ${tone || ""}" title="${escHtml(hint)}">
+    <div class="value">${value}</div><div class="label">${label}</div></div>`;
+}
+
+function toneTsb(v) { return v == null ? "" : v < -30 ? "bad" : v < -10 ? "warn" : v > 15 ? "warn" : "good"; }
+function toneAcwr(v) { return v == null ? "" : v > 1.5 ? "bad" : v > 1.3 || v < 0.8 ? "warn" : "good"; }
+function toneRamp(v) { return v == null ? "" : v > 8 ? "bad" : v > 5 ? "warn" : "good"; }
+function toneMono(v) { return v == null ? "" : v > 2 ? "bad" : v > 1.5 ? "warn" : "good"; }
+
+function renderLoadPanel(load) {
+  const t = load.today;
+  if (!t) {
+    $("#loadCards").innerHTML = "";
+    $("#loadDescription").innerHTML = "";
+    $("#loadNote").textContent = "Todavía no hay TSS calculado en tus sesiones: tocá «Recalcular carga (TSS)».";
+    return;
+  }
+  $("#loadPanelDate").textContent = `(hoy, ${t.date})`;
+  $("#loadCards").innerHTML = [
+    loadCard(fmtNum(t.ctl, 0), "Forma (CTL)", "Carga media de ~42 días: tu nivel de entrenamiento acumulado."),
+    loadCard(fmtNum(t.atl, 0), "Fatiga (ATL)", "Carga media de ~7 días: cuánto te cargaste esta última semana."),
+    loadCard(fmtSigned(t.tsb), "Frescura (TSB)", "Forma − fatiga: positivo = descansado; muy negativo = fatiga acumulada.", toneTsb(t.tsb)),
+    loadCard(t.acwr != null ? fmtNum(t.acwr, 2) : "-", "ACWR", "Carga aguda / crónica. 0,8–1,3 óptimo; >1,5 subida brusca (riesgo de lesión).", toneAcwr(t.acwr)),
+    loadCard(fmtSigned(t.ramp, 1), "Rampa CTL / 7 d", "Cuánto subió tu forma en la última semana. >5–8 = progresión agresiva.", toneRamp(t.ramp)),
+    loadCard(t.monotony != null ? fmtNum(t.monotony, 2) : "-", "Monotonía", "Media / variabilidad de la carga diaria de 7 días. >2 = semana sin días suaves.", toneMono(t.monotony)),
+    loadCard(t.strain != null ? fmtNum(t.strain, 0) : "-", "Strain", "Carga de 7 días × monotonía (Foster)."),
+    loadCard(fmtNum(t.tss_7d, 0), "TSS últimos 7 días", "Suma de la carga de los últimos 7 días."),
+  ].join("");
+  $("#loadDescription").innerHTML = (t.description || []).map(l => `<li>${escHtml(l)}</li>`).join("");
+  const missing = load.sessions_missing_device_data;
+  $("#loadNote").textContent =
+    `TSS calculado en ${load.sessions_with_tss} de ${load.sessions_total} sesiones con tu configuración o, si no la cargaste, con el FTP y la FC del reloj.`
+    + (missing ? ` ${missing} sesiones no tienen su archivo original disponible y usan los umbrales del reloj de la sesión más cercana en fecha.` : "");
+}
+
+function renderLoadCharts(load) {
+  const series = load.series || [];
+  const commonOpts = { responsive: true, animation: false, interaction: { mode: "index", intersect: false } };
+  const labels = series.map(p => p.date);
+
+  historyCharts.acwr = new Chart($("#acwrChart"), {
+    type: "line",
+    data: {
+      labels,
+      datasets: [
+        { label: "Zona óptima (1,3)", data: series.map(() => 1.3), borderColor: "rgba(22,163,74,0.35)", backgroundColor: "rgba(22,163,74,0.12)", pointRadius: 0, borderWidth: 1, fill: "+1", yAxisID: "y" },
+        { label: "Zona óptima (0,8)", data: series.map(() => 0.8), borderColor: "rgba(22,163,74,0.35)", pointRadius: 0, borderWidth: 1, fill: false, yAxisID: "y" },
+        { label: "ACWR (fatiga / forma)", data: series.map(p => p.acwr), borderColor: "#7c3aed", backgroundColor: "#7c3aed", pointRadius: 0, borderWidth: 2, tension: 0.2, yAxisID: "y" },
+        { label: "Rampa CTL (pts / 7 días)", data: series.map(p => p.ramp), borderColor: "#f59e0b", backgroundColor: "#f59e0b", pointRadius: 0, borderWidth: 1.5, borderDash: [4, 3], tension: 0.2, yAxisID: "y1" },
+      ],
+    },
+    options: {
+      ...commonOpts,
+      plugins: { legend: { labels: { filter: item => !item.text.startsWith("Zona óptima (0") } } },
+      scales: {
+        y: { position: "left", title: { display: true, text: "ACWR" }, suggestedMin: 0, suggestedMax: 2 },
+        y1: { position: "right", title: { display: true, text: "Rampa" }, grid: { drawOnChartArea: false } },
+      },
+    },
+  });
+
+  historyCharts.monotony = new Chart($("#monotonyChart"), {
+    type: "line",
+    data: {
+      labels,
+      datasets: [
+        { label: "Monotonía", data: series.map(p => p.monotony), borderColor: "#0891b2", backgroundColor: "#0891b2", pointRadius: 0, borderWidth: 2, tension: 0.2, yAxisID: "y" },
+        { label: "Strain", data: series.map(p => p.strain), borderColor: "#dc2626", backgroundColor: "#dc2626", pointRadius: 0, borderWidth: 1.5, borderDash: [4, 3], tension: 0.2, yAxisID: "y1" },
+      ],
+    },
+    options: {
+      ...commonOpts,
+      scales: {
+        y: { position: "left", title: { display: true, text: "Monotonía" }, suggestedMin: 0 },
+        y1: { position: "right", title: { display: true, text: "Strain" }, grid: { drawOnChartArea: false } },
+      },
+    },
+  });
+
+  const weeks = load.weekly || [];
+  const weekLabels = weeks.map(w => w.week);
+  historyCharts.weeklyVolume = new Chart($("#weeklyVolumeChart"), {
+    data: {
+      labels: weekLabels,
+      datasets: [
+        { type: "bar", label: "Km", data: weeks.map(w => w.km), backgroundColor: "#93c5fd", yAxisID: "y" },
+        { type: "line", label: "TSS", data: weeks.map(w => w.tss), borderColor: "#dc2626", backgroundColor: "#dc2626", tension: 0.2, yAxisID: "y1" },
+        { type: "line", label: "Horas", data: weeks.map(w => w.hours), borderColor: "#16a34a", backgroundColor: "#16a34a", borderDash: [4, 3], tension: 0.2, yAxisID: "y2" },
+      ],
+    },
+    options: {
+      ...commonOpts,
+      scales: {
+        y: { position: "left", title: { display: true, text: "Km" }, beginAtZero: true },
+        y1: { position: "right", title: { display: true, text: "TSS" }, beginAtZero: true, grid: { drawOnChartArea: false } },
+        y2: { display: false, beginAtZero: true },
+      },
+    },
+  });
+
+  historyCharts.weeklyIntensity = new Chart($("#weeklyIntensityChart"), {
+    type: "bar",
+    data: {
+      labels: weekLabels,
+      datasets: [
+        { label: "Baja (Z1–Z2)", data: weeks.map(w => w.low_pct), backgroundColor: "#86efac" },
+        { label: "Media (Z3)", data: weeks.map(w => w.mid_pct), backgroundColor: "#fde047" },
+        { label: "Alta (Z4–Z5)", data: weeks.map(w => w.high_pct), backgroundColor: "#f87171" },
+      ],
+    },
+    options: {
+      ...commonOpts,
+      scales: { x: { stacked: true }, y: { stacked: true, max: 100, title: { display: true, text: "% del tiempo" } } },
+    },
+  });
+}
+
+async function pollLoadRecompute() {
+  const btn = $("#loadRecomputeBtn");
+  const note = $("#loadNote");
+  btn.disabled = true;
+  for (;;) {
+    const st = await (await fetch("/api/load/recompute")).json();
+    note.textContent = "⏳ " + (st.message || "Recalculando…");
+    if (!st.running) {
+      btn.disabled = false;
+      await loadHistory();
+      note.textContent = `✅ ${st.message}` + (st.errors && st.errors.length
+        ? ` (${st.errors.length} sesiones sin archivo original: se usaron los umbrales del reloj de la sesión más cercana).` : "");
+      return;
+    }
+    await new Promise(r => setTimeout(r, 1500));
+  }
+}
+
+$("#loadRecomputeBtn").addEventListener("click", async () => {
+  await fetch("/api/load/recompute", { method: "POST" });
+  pollLoadRecompute();
+});
+
+function destroyHistoryCharts() {
+  Object.values(historyCharts).forEach(c => c && c.destroy());
+  historyCharts = {};
+}
+
+function renderHistoryCharts(sessions, pmc) {
+  destroyHistoryCharts();
+
+  const labels = sessions.map(s => (s.activity_date || "").substring(0, 10) || s.source_file);
+  const commonOpts = {
+    responsive: true,
+    animation: false,
+    interaction: { mode: "index", intersect: false },
+  };
+
+  historyCharts.eff = new Chart($("#effHistoryChart"), {
+    type: "line",
+    data: {
+      labels,
+      datasets: [{
+        label: "Eficiencia aeróbica (potencia o velocidad / FC)",
+        data: sessions.map(s => s.aerobic_efficiency_avg),
+        borderColor: "#16a34a", backgroundColor: "#16a34a", tension: 0.2,
+      }],
+    },
+    options: commonOpts,
+  });
+
+  historyCharts.hr = new Chart($("#hrHistoryChart"), {
+    type: "line",
+    data: {
+      labels,
+      datasets: [
+        { label: "FC media", data: sessions.map(s => s.avg_hr), borderColor: "#dc2626", backgroundColor: "#dc2626", tension: 0.2 },
+        { label: "FC máxima", data: sessions.map(s => s.max_hr), borderColor: "#f87171", backgroundColor: "#f87171", tension: 0.2, borderDash: [5, 3] },
+      ],
+    },
+    options: commonOpts,
+  });
+
+  historyCharts.power = new Chart($("#powerHistoryChart"), {
+    type: "line",
+    data: {
+      labels,
+      datasets: [
+        { label: "Potencia media", data: sessions.map(s => s.avg_power), borderColor: "#059669", backgroundColor: "#059669", tension: 0.2 },
+        { label: "Potencia normalizada", data: sessions.map(s => s.normalized_power), borderColor: "#0d9488", backgroundColor: "#0d9488", tension: 0.2, borderDash: [5, 3] },
+      ],
+    },
+    options: commonOpts,
+  });
+
+  historyCharts.biomech = new Chart($("#biomechHistoryChart"), {
+    type: "line",
+    data: {
+      labels,
+      datasets: [
+        { label: "Cadencia media", data: sessions.map(s => s.avg_cadence_total), borderColor: "#7c3aed", backgroundColor: "#7c3aed", tension: 0.2, yAxisID: "y" },
+        { label: "GCT medio (ms)", data: sessions.map(s => s.avg_stance_time), borderColor: "#b91c1c", backgroundColor: "#b91c1c", tension: 0.2, yAxisID: "y1" },
+      ],
+    },
+    options: {
+      ...commonOpts,
+      scales: {
+        y: { type: "linear", position: "left", title: { display: true, text: "Cadencia" } },
+        y1: { type: "linear", position: "right", title: { display: true, text: "GCT (ms)" }, grid: { drawOnChartArea: false } },
+      },
+    },
+  });
+
+  historyCharts.fatigueDrift = new Chart($("#fatigueDriftChart"), {
+    type: "bar",
+    data: {
+      labels,
+      datasets: [{
+        label: "Cambio de GCT: fin vs. inicio de la sesión (ms)",
+        data: sessions.map(s => s.stance_time_drift_ms),
+        backgroundColor: sessions.map(s =>
+          s.stance_time_drift_ms == null ? "#d1d5db" : (s.stance_time_drift_ms <= 0 ? "#4ade80" : "#f87171")
+        ),
+      }],
+    },
+    options: {
+      ...commonOpts,
+      plugins: { legend: { display: false } },
+      scales: { y: { title: { display: true, text: "ms (positivo = peor)" } } },
+    },
+  });
+
+  historyCharts.pmc = new Chart($("#pmcChart"), {
+    type: "line",
+    data: {
+      labels: pmc.map(p => p.date),
+      datasets: [
+        { label: "Fitness (CTL)", data: pmc.map(p => p.ctl), borderColor: "#2563eb", backgroundColor: "#2563eb", pointRadius: 0, tension: 0.15 },
+        { label: "Fatiga (ATL)", data: pmc.map(p => p.atl), borderColor: "#dc2626", backgroundColor: "#dc2626", pointRadius: 0, tension: 0.15 },
+        { label: "Forma (TSB)", data: pmc.map(p => p.tsb), borderColor: "#16a34a", backgroundColor: "#16a34a", pointRadius: 0, tension: 0.15, borderDash: [4, 3] },
+      ],
+    },
+    options: {
+      ...commonOpts,
+      plugins: { tooltip: { mode: "index" } },
+    },
+  });
+
+  if (pmc.length === 0) {
+    $("#pmcChart").parentElement.querySelector("h4").textContent +=
+      " (necesita el TSS estimado — configurá tu FTP o tu FC máxima/reposo arriba)";
+  }
+}
+
+/* =====================================================================
+   PLAN 7 DÍAS — objetivo de carrera, propuesta semanal, esquema de cada
+   sesión y envío de un día concreto al calendario de Garmin.
+   ===================================================================== */
+const RACE_DEFAULT_KM = { maraton: 42.195, media: 21.0975, "10k": 10, rapida: 5, trail: 21 };
+let planVariants = {};
+let lastPlan = null;
+
+function loadPlanVariants() {
+  try { planVariants = JSON.parse(localStorage.getItem("planVariants") || "{}") || {}; }
+  catch (e) { planVariants = {}; }
+}
+function savePlanVariants() {
+  try { localStorage.setItem("planVariants", JSON.stringify(planVariants)); } catch (e) { /* sin almacenamiento */ }
+}
+
+function fillGoalForm(st) {
+  $("#goalRaceType").value = st.goal_race_type || "";
+  $("#goalDistance").value = st.goal_distance_km || (RACE_DEFAULT_KM[st.goal_race_type] ?? "");
+  $("#goalElevation").value = st.goal_elevation_m || "";
+  $("#goalDate").value = st.goal_race_date || "";
+  $("#goalTargetTime").value = st.goal_target_time || "";
+  $("#planDaysPerWeek").value = st.plan_days_per_week || "";
+  $("#planLongRunDay").value = st.plan_long_run_day || "6";
+  $("#goalElevationLabel").classList.toggle("hidden", st.goal_race_type !== "trail");
+}
+
+$("#goalRaceType").addEventListener("change", () => {
+  const t = $("#goalRaceType").value;
+  if (RACE_DEFAULT_KM[t] != null) $("#goalDistance").value = RACE_DEFAULT_KM[t];
+  $("#goalElevationLabel").classList.toggle("hidden", t !== "trail");
+});
+
+$("#goalSaveBtn").addEventListener("click", async () => {
+  const payload = {
+    goal_race_type: $("#goalRaceType").value || null,
+    goal_distance_km: $("#goalDistance").value || null,
+    goal_elevation_m: $("#goalElevation").value || null,
+    goal_race_date: $("#goalDate").value || null,
+    goal_target_time: $("#goalTargetTime").value.trim() || null,
+    plan_days_per_week: $("#planDaysPerWeek").value || null,
+    plan_long_run_day: $("#planLongRunDay").value || "6",
+  };
+  if (!payload.goal_race_type) { showError("Elegí el tipo de carrera para proponer la semana."); return; }
+  await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+  planVariants = {};
+  savePlanVariants();
+  loadPlan();
+});
+
+async function loadPlan() {
+  const resp = await fetch(`/api/plan?variants=${encodeURIComponent(JSON.stringify(planVariants))}`);
+  const plan = await resp.json();
+  lastPlan = plan;
+  if (plan.needs_goal) {
+    $("#planEmpty").classList.remove("hidden");
+    $("#planContent").classList.add("hidden");
+    return;
+  }
+  $("#planEmpty").classList.add("hidden");
+  $("#planContent").classList.remove("hidden");
+  renderPlan(plan);
+}
+
+function renderBib(g) {
+  const days = g.days_to_race;
+  const count = days == null ? "—" : days === 0 ? "HOY" : days;
+  const unit = days == null ? "sin fecha" : days === 0 ? "es el día" : days === 1 ? "día" : "días";
+  const date = g.race_date ? new Date(g.race_date + "T12:00:00").toLocaleDateString("es-ES", { day: "numeric", month: "long", year: "numeric" }) : "Sin fecha elegida";
+  $("#planBib").innerHTML = `
+    <div class="bib-band">${escHtml(g.label)}${g.race_type === "trail" ? ` · ${fmtNum(g.distance_km, 1)} km` : ""}${g.elevation_m ? ` · +${fmtNum(g.elevation_m, 0)} m` : ""}</div>
+    <div class="bib-number">${count}</div>
+    <div class="bib-unit">${unit}</div>
+    <div class="bib-foot">
+      <span>${escHtml(date)}</span>
+      <span>${g.target_time ? `Objetivo <b>${escHtml(g.target_time)}</b>` : "Sin tiempo objetivo"}${g.target_pace ? ` · <b>${escHtml(g.target_pace)}</b>/km` : ""}</span>
+    </div>`;
+}
+
+function renderPlan(plan) {
+  const g = plan.goal;
+  renderBib(g);
+  $("#planPhase").textContent = plan.phase_label + (g.weeks_to_race != null ? ` · faltan ${fmtNum(g.weeks_to_race, 1)} semanas` : "");
+  $("#planFeasibility").textContent = g.feasibility
+    || (g.predicted_time ? `Con tu nivel actual, la estimación para esta carrera es ${g.predicted_time}.` : "Todavía no hay datos de potencia suficientes para estimar tu tiempo.");
+  $("#planState").textContent = plan.state_note || "";
+
+  const a = plan.athlete, w = plan.week, l = a.load || {};
+  $("#planWeekStats").innerHTML = [
+    ["Km objetivo", fmtNum(w.target_km, 0)],
+    ["Km planificados", fmtNum(w.planned_km, 0)],
+    ["TSS de la semana", fmtNum(w.planned_tss, 0)],
+    ["Días que corrés", w.run_days],
+    ["Tu CP", a.cp_w ? `${a.cp_w} W` : "-"],
+    ["Km/semana (4 sem.)", fmtNum(a.weekly_km_avg, 0)],
+    ["Frescura hoy", l.tsb != null ? fmtSigned(l.tsb) : "-"],
+  ].map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join("");
+
+  $("#planZones").innerHTML = `<table class="data-table zones-table"><thead><tr><th>Zona</th><th>Potencia</th><th>Ritmo /km</th></tr></thead><tbody>${
+    plan.zones.map(z => `<tr><td><i class="zone-dot" style="background:${z.color}"></i>${escHtml(z.label)}</td>
+      <td class="num">${z.power_w[0] ? `${z.power_w[0]}–${z.power_w[1]} W` : "-"}</td>
+      <td class="num">${z.pace[0] ? `${z.pace[1]}–${z.pace[0]}` : "-"}</td></tr>`).join("")
+  }</tbody></table>`;
+
+  $("#planGarminNote").textContent = plan.garmin_upload_available
+    ? "Si te gusta una sesión, mandala a tu calendario de Garmin con su botón: se crea el entrenamiento y aparece ese día en el reloj."
+    : "Para mandar sesiones a tu calendario de Garmin conectá tu cuenta con correo y contraseña (Opción 2, arriba): la clave API personal de Garmin solo permite leer datos.";
+  $("#planDisclaimer").textContent = plan.disclaimer || "";
+
+  $("#planDays").innerHTML = plan.days.map(d => dayCard(d, plan)).join("");
+  $all(".day-other").forEach(btn => btn.addEventListener("click", () => {
+    planVariants[btn.dataset.date] = (planVariants[btn.dataset.date] || 0) + 1;
+    savePlanVariants();
+    loadPlan();
+  }));
+  $all(".day-garmin").forEach(btn => btn.addEventListener("click", () => sendDayToGarmin(btn)));
+}
+
+function stepLabel(st) {
+  const kinds = { warmup: "Calentamiento", cooldown: "Vuelta a la calma", recovery: "Recuperación" };
+  const secs = st.duration_s || 0;
+  const time = secs % 60 === 0 ? `${secs / 60} min` : secs < 60 ? `${secs} s` : `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")} min`;
+  const amount = st.distance_m ? (st.distance_m >= 1000 ? `${fmtNum(st.distance_m / 1000, st.distance_m % 1000 ? 1 : 0)} km` : `${st.distance_m} m`)
+    : time;
+  // en los tramos de trabajo mostramos la intensidad (Tempo, Umbral, VO2máx…)
+  return { kind: kinds[st.kind] || st.zone_label, amount, ...stepTargets(st) };
+}
+
+function stepTargets(st) {
+  const pace = st.pace && st.pace[0] ? `${st.pace[1]}–${st.pace[0]} /km` : "";
+  const power = st.power_w && st.power_w[0] ? `${st.power_w[0]}–${st.power_w[1]} W` : "";
+  return { pace, power };
+}
+
+function stepsHtml(steps) {
+  return steps.map(st => {
+    if (st.type === "repeat") {
+      const note = (st.note || "").replace(new RegExp(`^${st.times}×`), "").trim();  // sin repetir el "4×"
+      return `<li class="step-repeat"><div class="repeat-head">${st.times} × ${escHtml(note)}</div><ol>${stepsHtml(st.steps)}</ol></li>`;
+    }
+    const l = stepLabel(st);
+    return `<li><i class="zone-dot" style="background:${st.color}"></i>
+      <span class="step-kind">${l.kind}</span>
+      <span class="step-amount num">${l.amount}</span>
+      <span class="step-target num">${[l.pace, l.power].filter(Boolean).join(" · ") || escHtml(st.zone_label)}</span>
+      ${st.note ? `<span class="step-note">${escHtml(st.note)}</span>` : ""}</li>`;
+  }).join("");
+}
+
+function flatSteps(steps) {
+  const out = [];
+  steps.forEach(st => {
+    if (st.type === "repeat") { for (let i = 0; i < st.times; i++) out.push(...flatSteps(st.steps)); }
+    else out.push(st);
+  });
+  return out;
+}
+
+// Esquema de la sesión: cada tramo es una barra; el ancho es su duración y la
+// altura, su intensidad (potencia respecto de tu CP).
+function profileSvg(steps, cp) {
+  const flat = flatSteps(steps);
+  if (!flat.length) return "";
+  const dur = st => {
+    if (st.duration_s) return st.duration_s;
+    const v = st.speed_mps && st.speed_mps[0] ? (st.speed_mps[0] + st.speed_mps[1]) / 2 : 3;
+    return st.distance_m / v;
+  };
+  const total = flat.reduce((t, st) => t + dur(st), 0);
+  const W = 600, H = 64;
+  let x = 0;
+  const rects = flat.map(st => {
+    const w = dur(st) / total * W;
+    const p = st.power_w && st.power_w[0] ? (st.power_w[0] + st.power_w[1]) / 2 : null;
+    const rel = p && cp ? p / cp : 0.75;
+    const h = Math.max(8, Math.min(1, (rel - 0.45) / 0.85) * H);
+    const r = `<rect x="${x.toFixed(1)}" y="${(H - h).toFixed(1)}" width="${Math.max(1, w - 1).toFixed(1)}" height="${h.toFixed(1)}" rx="2" fill="${st.color}"><title>${escHtml(st.zone_label)} · ${escHtml(stepLabel(st).amount)}</title></rect>`;
+    x += w;
+    return r;
+  }).join("");
+  return `<svg class="profile" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Esquema de intensidad de la sesión">${rects}</svg>`;
+}
+
+function dayCard(d, plan) {
+  const date = new Date(d.date + "T12:00:00").toLocaleDateString("es-ES", { day: "numeric", month: "short" });
+  const t = d.totals;
+  const rest = d.kind === "rest";
+  return `<article class="day-card kind-${d.kind}">
+    <header>
+      <div class="day-when"><span class="day-name">${escHtml(d.weekday)}</span><span class="day-date">${escHtml(date)}</span></div>
+      <div class="day-title">
+        <h4>${escHtml(d.title)}</h4>
+        ${rest ? "" : `<div class="day-meta num">${escHtml(t.duration)} · ${fmtNum(t.distance_km, 1)} km${t.tss ? ` · ${t.tss} TSS` : ""}</div>`}
+      </div>
+    </header>
+    <p class="day-desc">${escHtml(d.description)}</p>
+    ${rest ? "" : `
+      ${profileSvg(d.steps, plan.athlete.cp_w)}
+      <details class="day-steps"><summary>Ver los tramos</summary><ol>${stepsHtml(d.steps)}</ol></details>
+      <p class="day-why small">${escHtml(d.why)}</p>
+      <div class="day-actions">
+        ${d.can_regenerate ? `<button class="btn-secondary day-other" data-date="${d.date}">↻ Otra propuesta</button>` : ""}
+        <button class="btn-secondary day-garmin" data-date="${d.date}" ${plan.garmin_upload_available ? "" : "disabled title=\"Conectá tu cuenta de Garmin con correo y contraseña\""}>⌚ Enviar a Garmin</button>
+        <span class="day-status small"></span>
+      </div>`}
+  </article>`;
+}
+
+async function sendDayToGarmin(btn) {
+  const status = btn.parentElement.querySelector(".day-status");
+  btn.disabled = true;
+  status.textContent = "Enviando a Garmin…";
+  try {
+    const resp = await fetch("/api/plan/garmin", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ date: btn.dataset.date, variants: planVariants }),
+    });
+    const r = await resp.json();
+    if (!resp.ok) throw new Error(r.error || "No se pudo enviar.");
+    status.innerHTML = `✅ Enviada a tu calendario de Garmin. <a href="${r.url}" target="_blank" rel="noopener">Ver en Garmin Connect</a>`;
+  } catch (err) {
+    status.textContent = "❌ " + err.message;
+    btn.disabled = false;
+  }
+}
+
+async function initPlan() {
+  loadPlanVariants();
+  try {
+    const st = await (await fetch("/api/settings")).json();
+    fillGoalForm(st);
+  } catch (e) { /* se reintenta al abrir la pestaña */ }
+  loadPlan();
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  loadGarminStatus();
+  pollGarminSync();
+  initPlan();
+  loadSettings();
+  loadHistory();
+});

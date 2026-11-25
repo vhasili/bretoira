@@ -1,0 +1,42 @@
+# Bretoira — archivos que NO se suben a GitHub
+
+# ---------------------------------------------------------------------------
+# Tus datos privados (todo lo de data/ se crea solo al usar el programa):
+#   history.db y copias de seguridad  -> tu historial de entrenamientos
+#   garmin_api_key.bin                -> tu clave API de Garmin (cifrada)
+#   garmin_tokens/                    -> tu sesión de Garmin Connect
+#   originals/ y garmin_fit/          -> tus archivos .fit originales
+# ---------------------------------------------------------------------------
+data/
+
+# Archivos de actividades y exportaciones que puedas tener sueltos
+*.fit
+*.FIT
+sesiones/
+*_ACTIVITY.json
+*_IA.json
+
+# Bases de datos y copias de seguridad sueltas
+*.db
+*.db-journal
+*.sqlite
+*.bak
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+
+# Configuración local del editor / asistentes
+.claude/
+.vscode/
+.idea/
+
+# Archivos del sistema y temporales
+Thumbs.db
+desktop.ini
+.DS_Store
+~$*
+*.tmp

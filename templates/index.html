@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<!--
+  Bretoira — análisis y plan de entrenamientos de carrera y trail
+  Copyright (C) 2026 Javier Casas
+
+  Este programa es software libre: puede redistribuirlo y/o modificarlo bajo
+  los términos de la Licencia Pública General Affero de GNU (GNU AGPL),
+  versión 3, publicada por la Free Software Foundation.
+
+  Si modifica este programa o lo usa en otro, el resultado también debe
+  publicarse con su código fuente bajo esta misma licencia (incluso si solo
+  se ofrece a otros como servicio web).
+
+  Se distribuye SIN NINGUNA GARANTÍA. Vea el archivo LICENSE para el texto
+  completo de la licencia (en inglés, versión oficial).
+
+  SPDX-License-Identifier: AGPL-3.0-only
+-->
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Bretoira · el camino de montaña entre la niebla</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="icon" type="image/png" href="{{ url_for('static', filename='brand/favicon.png') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <img src="{{ url_for('static', filename='brand/bretoira_icon.png') }}" alt="" class="brand-icon" width="64" height="64"
+           data-still="{{ url_for('static', filename='brand/bretoira_icon.png') }}"
+           data-anim="{{ url_for('static', filename='brand/bretoira_icon.gif') }}">
+      <div>
+        <h1>Bretoira</h1>
+        <p class="tagline">el camino de montaña entre la niebla</p>
+      </div>
+    </div>
+    <p class="subtitle">Analizá cada sesión, seguí tu carga y planificá la semana.</p>
+  </div>
+  <div class="track" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+</header>
+
+<main>
+
+  <section id="uploadBox" class="card">
+    <label for="fitInput" class="dropzone" id="dropzone">
+      <span id="dropzoneText">Arrastrá aquí tus archivos .fit (o los .zip de Garmin Connect), o hacé clic para elegirlos. Podés elegir varios a la vez.</span>
+      <input type="file" id="fitInput" accept=".fit,.zip" multiple>
+    </label>
+    <div class="garmin-link-row">
+      <input type="text" id="garminLinkInput" placeholder="…o pegá el enlace de tu actividad de Garmin Connect">
+      <button id="garminLinkBtn" class="btn-secondary">Importar desde Garmin</button>
+    </div>
+    <div id="garminStatus" class="muted small hidden"></div>
+
+    <div id="garminSyncBar" class="garmin-sync-bar hidden">
+      <span id="garminSyncText">🔄 Garmin: comprobando…</span>
+      <span class="sync-buttons">
+        <button id="garminSyncBtn" class="btn-secondary">Sincronizar ahora</button>
+        <button id="garminMissingBtn" class="btn-secondary">Buscar actividades que faltan</button>
+      </span>
+    </div>
+    <div id="garminMissingPanel" class="garmin-missing hidden">
+      <div class="missing-head">
+        <label><input type="checkbox" id="garminMissingAllTypes"> Incluir otros deportes (no solo carreras)</label>
+        <label><input type="checkbox" id="garminMissingAllHistory"> Buscar en todo el historial (por defecto, los últimos 6 meses)</label>
+        <span id="garminMissingSummary" class="small"></span>
+      </div>
+      <div id="garminMissingList"></div>
+      <div class="missing-actions hidden" id="garminMissingActions">
+        <button id="garminMissingSelectAll" class="btn-secondary">Marcar / desmarcar todas</button>
+        <button id="garminMissingDownload" class="btn-primary">Descargar seleccionadas</button>
+      </div>
+    </div>
+
+    <details id="garminAccount" class="garmin-account">
+      <summary>Cuenta de Garmin Connect: <span id="garminAccountState">comprobando…</span></summary>
+
+      <h4 class="garmin-section-title">Opción 1 (recomendada): clave API personal de Garmin</h4>
+      <div id="garminApiKeyForm" class="hidden">
+        <p class="small">Creala en <a href="https://connect.garmin.com/app/settings/personalApiToken" target="_blank" rel="noopener">Garmin Connect → Clave de API personal</a>
+          (“Crear clave”, elegí el vencimiento y copiala: Garmin la muestra una sola vez). Pegala acá:
+          se guarda <strong>cifrada con tu usuario de Windows</strong> en <code>data/garmin_api_key.bin</code>.</p>
+        <div class="garmin-link-row">
+          <input type="password" id="garminApiKeyInput" placeholder="Clave API personal de Garmin" autocomplete="off">
+          <button id="garminApiKeySaveBtn" class="btn-secondary">Guardar clave</button>
+        </div>
+      </div>
+      <div id="garminApiKeyBox" class="hidden">
+        <p class="small">✅ Clave API guardada. Pegá un enlace arriba, o elegí una de tus últimas actividades:</p>
+        <button id="garminRecentBtn" class="btn-secondary">Ver mis últimas actividades</button>
+        <button id="garminApiKeyDeleteBtn" class="btn-secondary">Borrar clave guardada</button>
+        <div id="garminRecentList"></div>
+      </div>
+
+      <h4 class="garmin-section-title">Opción 2: correo y contraseña</h4>
+      <div id="garminLoginForm" class="hidden">
+        <p class="small">Conectá tu cuenta una vez y Bretoira baja la actividad directo desde el enlace.
+          Tu contraseña se usa solo para iniciar sesión y <strong>no se guarda</strong>: queda guardado el token de sesión de Garmin
+          (en <code>data/garmin_tokens</code>), que dura meses.</p>
+        <div class="garmin-link-row">
+          <input type="email" id="garminEmail" placeholder="Correo de Garmin Connect" autocomplete="username">
+          <input type="password" id="garminPassword" placeholder="Contraseña" autocomplete="current-password">
+          <button id="garminLoginBtn" class="btn-secondary">Conectar</button>
+        </div>
+      </div>
+      <div id="garminMfaForm" class="hidden">
+        <p class="small">Garmin te mandó un código de verificación (correo o SMS). Escribilo acá:</p>
+        <div class="garmin-link-row">
+          <input type="text" id="garminMfaCode" placeholder="Código de verificación" inputmode="numeric" autocomplete="one-time-code">
+          <button id="garminMfaBtn" class="btn-secondary">Verificar</button>
+        </div>
+      </div>
+      <div id="garminConnectedBox" class="hidden">
+        <button id="garminLogoutBtn" class="btn-secondary">Desconectar (borrar token guardado)</button>
+      </div>
+      <div id="garminAccountMsg" class="small"></div>
+    </details>
+    <div id="fileInfo" class="hidden">
+      <strong id="fileName"></strong>
+      <button id="analyzeBtn" class="btn-primary">Analizar archivo</button>
+    </div>
+    <div id="loading" class="hidden">⏳ Procesando archivo, un momento...</div>
+    <div id="batchResult" class="hidden"></div>
+    <div id="errorBox" class="error hidden"></div>
+  </section>
+
+  <section id="summaryCard" class="card hidden">
+    <h2>Resumen</h2>
+    <div id="explanationBox" class="explanation hidden">
+      <h3>🧠 Explicación de la sesión</h3>
+      <ul id="explanationList"></ul>
+      <p id="loadedFrom" class="small muted-inline"></p>
+    </div>
+    <div id="summaryGrid" class="summary-grid"></div>
+    <div id="downloadButtons" class="download-row">
+      <button id="saveSessionBtn" class="btn-primary">💾 Guardar en mi historial</button>
+      <button id="downloadJsonBtn" class="btn-secondary">⬇ Descargar JSON completo</button>
+      <button id="downloadCsvBtn" class="btn-secondary">⬇ Descargar CSV</button>
+      <button id="aiPromptCurrentBtn" class="btn-secondary">🤖 Prompt para IA</button>
+      <span id="saveStatus" class="save-status"></span>
+    </div>
+  </section>
+
+  <nav class="tabs">
+    <button class="tab-btn active" data-tab="mapTab">Mapa</button>
+    <button class="tab-btn" data-tab="chartTab">Gráfico</button>
+    <button class="tab-btn" data-tab="zonesTab">Zonas</button>
+    <button class="tab-btn" data-tab="powerCurveTab">Curva de Potencia</button>
+    <button class="tab-btn" data-tab="tablesTab">Tablas</button>
+    <button class="tab-btn" data-tab="historyTab">📈 Historial</button>
+    <button class="tab-btn tab-plan" data-tab="planTab">🗓️ Plan 7 días</button>
+  </nav>
+
+  <section id="mapTab" class="tab-pane card active">
+    <div id="noDataMapMsg" class="muted">Analizá un archivo .fit para ver el mapa.</div>
+    <div id="noMapMsg" class="hidden muted">Este archivo no tiene datos de posición GPS.</div>
+    <div id="map" class="hidden"></div>
+  </section>
+
+  <section id="chartTab" class="tab-pane card">
+    <div id="noDataChartMsg" class="muted">Analizá un archivo .fit para ver el gráfico.</div>
+    <div id="noChartMsg" class="hidden muted">Este archivo no tiene mensajes "record" para graficar.</div>
+    <div class="chart-controls" id="chartControls"></div>
+    <canvas id="metricsChart" height="90" class="hidden"></canvas>
+  </section>
+
+  <section id="zonesTab" class="tab-pane card">
+    <div id="noDataZonesMsg" class="muted">Analizá un archivo .fit para ver las zonas.</div>
+    <div id="zonesContent" class="hidden">
+      <h3>Zonas de frecuencia cardíaca</h3>
+      <div id="noHrZonesMsg" class="hidden muted">Configurá tu FC máxima en la pestaña Historial para ver esto.</div>
+      <canvas id="hrZonesChart" height="70"></canvas>
+      <h3 style="margin-top:24px;">Zonas de potencia</h3>
+      <div id="noPowerZonesMsg" class="hidden muted">Configurá tu FTP en la pestaña Historial (o dejá que se estime desde la curva de potencia) para ver esto.</div>
+      <canvas id="powerZonesChart" height="70"></canvas>
+    </div>
+  </section>
+
+  <section id="powerCurveTab" class="tab-pane card">
+    <div id="noDataCurveMsg" class="muted">Analizá un archivo .fit para ver la curva de potencia.</div>
+    <div id="noCurveMsg" class="hidden muted">Este archivo no tiene datos de potencia suficientes.</div>
+    <canvas id="powerCurveChart" height="80" class="hidden"></canvas>
+    <div id="cpBox" class="cp-box hidden"></div>
+  </section>
+
+  <section id="tablesTab" class="tab-pane card">
+    <div id="noDataTablesMsg" class="muted">Analizá un archivo .fit para ver las tablas.</div>
+    <div id="messageTypesList"></div>
+  </section>
+
+
+  <section id="planTab" class="tab-pane card">
+    <div class="plan-goal">
+      <h3>Tu carrera objetivo</h3>
+      <p class="muted-inline small">Con esto, tu nivel actual (Potencia Crítica y ritmos de tus sesiones) y tu carga de las últimas semanas, Bretoira propone los entrenamientos de los próximos 7 días.</p>
+      <div class="goal-form">
+        <label>Carrera
+          <select id="goalRaceType">
+            <option value="">Elegí…</option>
+            <option value="maraton">Maratón</option>
+            <option value="media">Media maratón</option>
+            <option value="10k">10K</option>
+            <option value="rapida">Rápida (menos de 10K)</option>
+            <option value="trail">Trail</option>
+          </select>
+        </label>
+        <label>Distancia (km) <input type="number" id="goalDistance" step="0.1" min="1"></label>
+        <label id="goalElevationLabel" class="hidden">Desnivel + (m) <input type="number" id="goalElevation" step="50" min="0"></label>
+        <label>Fecha <input type="date" id="goalDate"></label>
+        <label>Tiempo objetivo <input type="text" id="goalTargetTime" placeholder="h:mm:ss o mm:ss"></label>
+        <label>Días de entreno / semana
+          <select id="planDaysPerWeek">
+            <option value="">Como vengo haciendo</option>
+            <option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option>
+          </select>
+        </label>
+        <label>Día de la tirada larga
+          <select id="planLongRunDay">
+            <option value="6">Domingo</option><option value="5">Sábado</option><option value="4">Viernes</option>
+            <option value="3">Jueves</option><option value="2">Miércoles</option><option value="1">Martes</option><option value="0">Lunes</option>
+          </select>
+        </label>
+        <button id="goalSaveBtn" class="btn-primary">Proponer mi semana</button>
+      </div>
+    </div>
+
+    <div id="planEmpty" class="muted">Elegí tu carrera, la fecha y el tiempo objetivo para ver la propuesta.</div>
+    <div id="planContent" class="hidden">
+      <div class="plan-top">
+        <div id="planBib" class="bib"></div>
+        <div class="plan-overview">
+          <p id="planPhase" class="plan-phase"></p>
+          <p id="planFeasibility"></p>
+          <p id="planState" class="small"></p>
+          <div id="planWeekStats" class="plan-week-stats"></div>
+          <details class="plan-zones">
+            <summary>Tus ritmos y potencias de entrenamiento</summary>
+            <div id="planZones"></div>
+          </details>
+        </div>
+      </div>
+      <p id="planGarminNote" class="small muted-inline"></p>
+      <div id="planDays" class="plan-days"></div>
+      <p id="planDisclaimer" class="small muted-inline"></p>
+    </div>
+  </section>
+
+  <section id="historyTab" class="tab-pane card">
+
+    <div class="history-settings">
+      <h3>Tu configuración</h3>
+      <p class="muted small">Se usa para calcular zonas y una estimación de carga de entrenamiento (TSS). La ventana de la curva de potencia define cuántos días hacia atrás cuentan para tu nivel actual (por defecto 42). Se guarda localmente.</p>
+      <div class="settings-row">
+        <label>FTP (vatios) <input type="number" id="settingFtp" placeholder="ej: 250"></label>
+        <label>FC máxima (bpm) <input type="number" id="settingMaxHr" placeholder="ej: 190"></label>
+        <label>FC en reposo (bpm) <input type="number" id="settingRestHr" placeholder="ej: 50"></label>
+        <label>Ventana curva de potencia (días) <input type="number" id="settingPowerWindow" min="1" placeholder="42"></label>
+        <button id="saveSettingsBtn" class="btn-secondary">Guardar configuración</button>
+      </div>
+    </div>
+
+    <div id="noHistoryMsg" class="muted hidden">Todavía no guardaste ninguna sesión. Analizá un archivo y tocá "Guardar en mi historial".</div>
+
+    <div id="historyContent" class="hidden">
+      <section id="loadPanel" class="load-panel">
+        <div class="load-panel-head">
+          <h3>Estado de carga y fatiga <span id="loadPanelDate" class="small muted-inline"></span></h3>
+          <span class="load-actions">
+            <button id="aiPromptGeneralBtn" class="btn-secondary" title="Prompt anónimo con tu estado, tus semanas y tu objetivo para pegar en una IA">🤖 Prompt de mi estado para IA</button>
+            <button id="loadRecomputeBtn" class="btn-secondary" title="Vuelve a calcular el TSS de todas las sesiones con tu configuración o los datos del reloj">🔄 Recalcular carga (TSS)</button>
+          </span>
+        </div>
+        <div id="loadCards" class="load-cards"></div>
+        <ul id="loadDescription" class="load-description"></ul>
+        <p id="loadNote" class="small muted-inline"></p>
+      </section>
+
+      <h3>Evolución entre sesiones</h3>
+      <div class="history-charts">
+
+        <div class="history-chart-block">
+          <h4>1. Curva de duración de potencia por bloques (mensual)</h4>
+          <canvas id="powerCurveBlocksChart" height="80"></canvas>
+          <p class="chart-caption">
+            <strong>Qué representa:</strong> la mejor potencia media que sostuviste para cada duración (de segundos a horas), una línea por mes.
+            <strong>Cómo leerlo:</strong> compará el mes más reciente contra los anteriores. Si la línea se corre hacia arriba en las duraciones que te importan (~3 min para VO2max, 20-60 min para umbral), mejoraste en esa capacidad específica. Si se mantiene igual o baja, ese bloque no generó ganancia ahí.
+          </p>
+        </div>
+
+        <div class="history-chart-block">
+          <h4>2. Potencia Crítica (CP) — evolución (ventana móvil de días)</h4>
+          <div id="cpCurrentBox" class="cp-box"></div>
+          <canvas id="cpEvolutionChart" height="70"></canvas>
+          <p class="chart-caption">
+            <strong>Qué representa:</strong> el límite de potencia que podés sostener en estado estable, sin acumular fatiga metabólica desproporcionada (modelo de 2 parámetros CP + W').
+            <strong>Cómo se calcula:</strong> en cada fecha se usan solo las sesiones de los días previos que marca la ventana (por defecto 42), así que refleja tu forma de ese momento y puede bajar si perdés adaptación.
+            <strong>Cómo leerlo:</strong> una CP que sube es la señal más directa de que tu estado de forma general mejoró. Si se estanca o baja durante varias semanas, revisá volumen/intensidad o descanso.
+          </p>
+        </div>
+
+        <div class="history-chart-block">
+          <h4 id="cpBestCurveTitle">Curva de potencia actual (mejor potencia por duración en la ventana de días)</h4>
+          <canvas id="cpBestCurveChart" height="70"></canvas>
+        </div>
+
+        <div class="history-chart-block">
+          <h4>3. Eficiencia aeróbica (potencia o velocidad / FC)</h4>
+          <canvas id="effHistoryChart" height="70"></canvas>
+          <p class="chart-caption">
+            <strong>Qué representa:</strong> cuánto rendimiento (vatios o velocidad) sacás por cada pulsación de tu corazón.
+            <strong>Cómo leerlo:</strong> si la línea de tendencia sube con el tiempo a esfuerzo similar (mismas zonas, terreno parecido), tu economía y tu base aeróbica están mejorando. Una caída sostenida puede indicar fatiga acumulada, calor, o pérdida de forma.
+          </p>
+        </div>
+
+        <div class="history-chart-block">
+          <h4>4. Carga de entrenamiento — PMC (Fitness/CTL, Fatiga/ATL, Forma/TSB)</h4>
+          <canvas id="pmcChart" height="70"></canvas>
+          <p class="chart-caption">
+            <strong>Qué representa:</strong> CTL = tu carga acumulada de largo plazo (~42 días, "fitness"); ATL = tu fatiga de corto plazo (~7 días); TSB = CTL − ATL, tu "forma" del momento.
+            <strong>Cómo leerlo:</strong> CTL subiendo de a poco = estás construyendo forma de manera sostenible. TSB muy negativo sostenido = estás acumulando fatiga (cuidado con el sobreentrenamiento). TSB subiendo antes de una competencia = estás afinando (tapering) correctamente. El TSS de cada sesión usa tu FTP / FC de "Tu configuración" o, si no los cargaste, los que guarda tu reloj.
+          </p>
+        </div>
+
+        <div class="history-chart-block">
+          <h4>4b. Riesgo por subida de carga — ACWR y rampa</h4>
+          <canvas id="acwrChart" height="70"></canvas>
+          <p class="chart-caption">
+            <strong>Qué representa:</strong> ACWR = relación entre tu carga reciente (fatiga, 7 días) y tu carga habitual (forma, 42 días). La rampa es cuántos puntos subió tu forma (CTL) en la última semana.
+            <strong>Cómo leerlo:</strong> ACWR entre 0,8 y 1,3 (franja verde) = carga acorde a lo que venías haciendo. Por encima de 1,5 = subida brusca, el momento con más riesgo de lesión. Por debajo de 0,8 = descarga o desentrenamiento. Una rampa de más de 5–8 puntos por semana es una progresión agresiva.
+          </p>
+        </div>
+
+        <div class="history-chart-block">
+          <h4>4c. Monotonía y strain semanal</h4>
+          <canvas id="monotonyChart" height="70"></canvas>
+          <p class="chart-caption">
+            <strong>Qué representa:</strong> monotonía = qué tan parecida es la carga de un día a otro en los últimos 7 días (media / variabilidad); strain = carga de la semana × monotonía (modelo de Foster).
+            <strong>Cómo leerlo:</strong> monotonía por encima de 2 = semanas sin días suaves que alternen con los duros; junto con un strain alto se asocia a más fatiga, resfriados y sobrecarga. Alternar días duros y fáciles la baja.
+          </p>
+        </div>
+
+        <div class="history-chart-block">
+          <h4>4d. Volumen semanal (km, horas y TSS)</h4>
+          <canvas id="weeklyVolumeChart" height="70"></canvas>
+          <p class="chart-caption">
+            <strong>Qué representa:</strong> kilómetros (barras) y carga TSS (línea) de cada semana, de lunes a domingo.
+            <strong>Cómo leerlo:</strong> lo habitual es subir el volumen poco a poco (alrededor de un 10 % por semana) y meter una semana de descarga cada 3–4 semanas. Saltos grandes de una semana a otra son los que más lesiones provocan.
+          </p>
+        </div>
+
+        <div class="history-chart-block">
+          <h4>4e. Distribución de intensidad por semana (por pulso)</h4>
+          <canvas id="weeklyIntensityChart" height="70"></canvas>
+          <p class="chart-caption">
+            <strong>Qué representa:</strong> porcentaje del tiempo de cada semana en intensidad baja (Z1–Z2), media (Z3) y alta (Z4–Z5), según tu FC máxima.
+            <strong>Cómo leerlo:</strong> la mayoría de los corredores de fondo mejoran con un reparto "polarizado" de alrededor de 80 % suave y 20 % intenso. Mucho tiempo en la zona media (Z3) todas las semanas suele dar fatiga sin tanta mejora.
+          </p>
+        </div>
+
+        <div class="history-chart-block">
+          <h4>5. Tendencia de HRV (variabilidad de la frecuencia cardíaca)</h4>
+          <canvas id="hrvTrendChart" height="70"></canvas>
+          <p class="chart-caption">
+            <strong>Qué representa:</strong> medias móviles de 7 y 28 días de la HRV (RMSSD) calculada durante tus actividades grabadas.
+            <strong>Cómo leerlo:</strong> si la media de 7 días se mantiene cerca o por encima de la de 28 días, estás asimilando bien la carga. Si cae claramente por debajo durante varios días seguidos, puede ser señal de estrés del sistema nervioso autónomo o recuperación insuficiente — bajá la intensidad unos días.
+            <br><em>Ojo: esto NO es la HRV matinal en reposo que miden otras apps al despertar (esa requiere datos de sueño/bienestar que un archivo de actividad .fit no trae) — tampoco tenemos la FC en reposo diaria por el mismo motivo. Es la variabilidad calculada dentro de cada entrenamiento, útil igual como indicador relativo.</em>
+          </p>
+        </div>
+
+        <div class="history-chart-block">
+          <h4>6. Desviación biomecánica — GCT vs. fatiga</h4>
+          <canvas id="fatigueDriftChart" height="70"></canvas>
+          <p class="chart-caption">
+            <strong>Qué representa:</strong> por cada sesión, cuánto cambió tu tiempo de contacto con el suelo (GCT) entre el primer 25% y el último 25% de la actividad.
+            <strong>Cómo leerlo:</strong> barras cerca de 0 o negativas = mantuviste (o mejoraste) la técnica bajo fatiga. Barras positivas grandes = tu zancada se degrada hacia el final (menos reactividad elástica). Si con las semanas estas barras se achican en sesiones de esfuerzo similar, mejoraste tu resistencia muscular y estabilidad.
+          </p>
+        </div>
+
+        <div class="history-chart-block">
+          <h4>FC media/máxima, potencia media/NP, cadencia y GCT</h4>
+          <canvas id="hrHistoryChart" height="70"></canvas>
+          <canvas id="powerHistoryChart" height="70" style="margin-top:14px;"></canvas>
+          <canvas id="biomechHistoryChart" height="70" style="margin-top:14px;"></canvas>
+        </div>
+
+      </div>
+
+      <h3>Sesiones guardadas</h3>
+      <div class="dedupe-row">
+        <button id="dedupeBtn" class="btn-secondary">🧹 Borrar sesiones duplicadas</button>
+        <span id="dedupeStatus" class="small"></span>
+      </div>
+      <div class="select-row">
+        <span class="small muted-inline">Marcá las sesiones que quieras analizar juntas con una IA:</span>
+        <button id="selectAllSessionsBtn" class="btn-secondary">Marcar todas / ninguna</button>
+        <button id="aiPromptSelectedBtn" class="btn-primary" disabled>🤖 Prompt con las marcadas (0)</button>
+      </div>
+      <div id="historyTableWrap"></div>
+    </div>
+
+  </section>
+
+</main>
+
+<dialog id="aiPromptDialog" class="ai-dialog">
+  <form method="dialog" class="ai-dialog-inner">
+    <h3 id="aiPromptTitle">Prompt para tu entrenador IA</h3>
+    <p class="small muted-inline">Copialo y pegalo en la IA que prefieras (ChatGPT, Claude, Gemini…).
+      Solo lleva tus <strong>datos y métricas</strong>, sin conclusiones de este programa, y es <strong>anónimo</strong>:
+      sin nombres de actividades ni lugares, sin coordenadas GPS, sin números de actividad de Garmin ni datos personales.
+      Las fechas sí son las reales. Revisalo antes de enviarlo.</p>
+    <textarea id="aiPromptText" readonly spellcheck="false"></textarea>
+    <div class="ai-dialog-actions">
+      <span id="aiPromptInfo" class="small muted-inline"></span>
+      <button type="button" id="aiPromptCopyBtn" class="btn-primary">Copiar prompt</button>
+      <button value="close" class="btn-secondary">Cerrar</button>
+    </div>
+  </form>
+</dialog>
+
+<footer class="site-footer">
+  © 2026 Javier Casas · Software libre bajo licencia
+  <a href="/licencia" target="_blank" rel="noopener">GNU AGPL v3</a>:
+  podés usarlo, estudiarlo y modificarlo, pero cualquier versión modificada o
+  programa que lo incluya debe publicarse con su código fuente bajo la misma licencia.
+  El código fuente completo es la carpeta del programa.
+</footer>
+
+<footer>
+  <p>Tus archivos se analizan localmente en tu computadora y no se suben a ningún lado. Bretoira solo se conecta a Garmin Connect para bajar tus actividades, si configurás tu clave API o tu cuenta.</p>
+</footer>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>
