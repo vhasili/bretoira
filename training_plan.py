@@ -37,6 +37,7 @@ entrenador: escucha a tu cuerpo y ajusta si algo no encaja.
 """
 
 import random
+import re
 import statistics
 from datetime import date, datetime, timedelta
 
@@ -78,23 +79,26 @@ RACE_POWER_FRACTION = [(15, 1.06), (30, 1.02), (60, 0.97), (90, 0.94),
 # ---------------------------------------------------------------------------
 
 def parse_time(text, short_race=False):
-    """Tiempo objetivo -> segundos. Acepta 'h:mm:ss' o 'mm:ss'; con dos
-    números ('1:45') se entiende h:mm en carreras largas y mm:ss en las
-    cortas (5K/10K)."""
+    """Tiempo objetivo -> segundos. Acepta 'h:mm:ss', 'mm:ss', '3h 15 minutos',
+    '3h15', '3 horas 15', '45 min' o '45:30'. Con dos números separados por ':'
+    ('1:45') se entiende h:mm en carreras largas y mm:ss en las cortas."""
     if not text:
         return None
-    parts = [p for p in str(text).strip().replace(".", ":").replace("h", ":").replace("'", ":").split(":") if p.strip() != ""]
-    try:
-        nums = [float(p) for p in parts]
-    except ValueError:
+    t = str(text).strip().lower()
+    nums = [float(n.replace(",", ".")) for n in re.findall(r"\d+(?:[.,]\d+)?", t)]
+    if not nums:
         return None
-    if len(nums) == 3:
+    if re.search(r"\d\s*(h|hora)", t):            # 3h 15 min / 3 horas 15
+        h, m, sec = (nums + [0, 0])[:3]
+        return h * 3600 + m * 60 + sec
+    if re.search(r"\d\s*(min|')", t) and ":" not in t:  # 45 min / 45 min 30 s
+        m, sec = (nums + [0])[:2]
+        return m * 60 + sec
+    if len(nums) >= 3:
         return nums[0] * 3600 + nums[1] * 60 + nums[2]
     if len(nums) == 2:
         return nums[0] * 60 + nums[1] if short_race else nums[0] * 3600 + nums[1] * 60
-    if len(nums) == 1:
-        return nums[0] * 60
-    return None
+    return nums[0] * 60
 
 
 def fmt_time(seconds):

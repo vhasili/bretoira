@@ -46,6 +46,7 @@ import garmin_sync
 import session_tools
 import training_plan
 import ai_prompt
+import plan_exchange
 
 try:
     from fitparse import FitFile
@@ -788,7 +789,26 @@ def get_pmc():
 
 
 PLAN_SETTINGS = {"goal_race_type", "goal_race_date", "goal_target_time", "goal_distance_km",
-                 "goal_elevation_m", "plan_days_per_week", "plan_long_run_day"}
+                 "goal_elevation_m", "plan_days_per_week", "plan_long_run_day",
+                 "plan_available_days", "plan_weeks", "plan_notes"}
+
+IMPORTED_PLAN = Path(__file__).parent / "data" / "plan_importado.json"
+
+
+def _load_imported_plan():
+    """Plan importado guardado (formato JSON de Bretoira) ya listo para dibujar,
+    con los ritmos/potencias completados según tu perfil actual. None si no hay."""
+    if not IMPORTED_PLAN.exists():
+        return None
+    try:
+        stored = json.loads(IMPORTED_PLAN.read_text(encoding="utf-8"))
+        profile = training_plan.athlete_profile(db.list_sessions(), db.get_settings())
+        plan = plan_exchange.plan_from_json(stored["plan"], profile)
+    except Exception:
+        return None
+    plan["imported_at"] = stored.get("imported_at")
+    plan["garmin_upload_available"] = garmin_client.status()["connected"]
+    return plan
 
 
 def _plan_variants():
@@ -809,14 +829,97 @@ def get_plan():
     return jsonify(plan)
 
 
+@app.route("/api/ai-prompt/plan", methods=["POST"])
+def plan_ai_prompt():
+    """Prompt para que una IA diseñe el plan (con tu estado, tus 6 últimas
+    semanas y tu objetivo) y lo devuelva en el JSON que Bretoira importa.
+    De paso guarda el objetivo y la disponibilidad en tu configuración."""
+    body = request.get_json(silent=True) or {}
+    if body.get("goal_race_type") not in training_plan.RACE_TYPES:
+        return jsonify({"error": "Elige el tipo de carrera."}), 400
+    days = sorted({int(d) for d in body.get("days") or [] if str(d).isdigit() and 0 <= int(d) <= 6})
+    if not days:
+        return jsonify({"error": "Marca al menos un día en el que puedas entrenar."}), 400
+    values = {k: body.get(k) for k in ("goal_race_type", "goal_distance_km", "goal_elevation_m",
+                                        "goal_race_date", "goal_target_time", "plan_long_run_day",
+                                        "plan_weeks", "plan_notes")}
+    values["plan_available_days"] = ",".join(str(d) for d in days)
+    values["plan_days_per_week"] = str(len(days))
+    db.save_settings(values)
+    try:
+        start = datetime.date.fromisoformat(body.get("start")) if body.get("start") else None
+    except ValueError:
+        start = None
+    weeks = body.get("plan_weeks")
+    req = {
+        "start": start,
+        "weeks": int(weeks) if str(weeks or "").isdigit() else None,
+        "days": days,
+        "long_day": int(body["plan_long_run_day"]) if str(body.get("plan_long_run_day") or "").isdigit() else None,
+        "notes": body.get("plan_notes") or "",
+    }
+    return jsonify({"prompt": ai_prompt.plan_prompt(db.list_sessions(), db.get_settings(), req)})
+
+
+@app.route("/api/plan/import", methods=["POST"])
+def import_plan():
+    """Importa un plan en el formato JSON de Bretoira: la respuesta de la IA
+    pegada tal cual (se busca el bloque JSON) o el contenido de un .json."""
+    body = request.get_json(silent=True) or {}
+    try:
+        data = plan_exchange.extract_json(body.get("text"))
+        profile = training_plan.athlete_profile(db.list_sessions(), db.get_settings())
+        plan = plan_exchange.plan_from_json(data, profile)
+    except plan_exchange.PlanFormatError as e:
+        return jsonify({"error": str(e)}), 400
+    IMPORTED_PLAN.parent.mkdir(parents=True, exist_ok=True)
+    stored = {"imported_at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+              "plan": plan_exchange.plan_to_json(plan)}
+    IMPORTED_PLAN.write_text(json.dumps(stored, ensure_ascii=False, indent=1), encoding="utf-8")
+    return jsonify(_load_imported_plan())
+
+
+@app.route("/api/plan/imported", methods=["GET"])
+def get_imported_plan():
+    return jsonify(_load_imported_plan())
+
+
+@app.route("/api/plan/imported", methods=["DELETE"])
+def delete_imported_plan():
+    IMPORTED_PLAN.unlink(missing_ok=True)
+    return jsonify({"status": "deleted"})
+
+
+@app.route("/api/plan/export")
+def export_plan():
+    """Descarga el plan (importado o la propuesta de Bretoira) en el formato
+    JSON de Bretoira, para guardarlo, compartirlo o volver a importarlo."""
+    if request.args.get("source") == "imported":
+        plan = _load_imported_plan()
+        if not plan:
+            return jsonify({"error": "No hay ningún plan importado."}), 404
+    else:
+        plan = training_plan.build_plan(db.list_sessions(), db.get_settings(), _plan_variants())
+        if plan.get("needs_goal"):
+            return jsonify({"error": "Primero elige tu carrera objetivo en la pestaña Plan 7 días."}), 400
+    data = plan_exchange.plan_to_json(plan)
+    first = (plan.get("days") or [{}])[0].get("date", "")
+    name = f"plan_bretoira_{first}.json"
+    return app.response_class(json.dumps(data, ensure_ascii=False, indent=2), mimetype="application/json",
+                              headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
 @app.route("/api/plan/garmin", methods=["POST"])
 def plan_to_garmin():
     """Envía UNA sesión del plan (la del día elegido, con la variante que
-    estás viendo) a tu calendario de Garmin Connect."""
+    estás viendo, o la del plan importado) a tu calendario de Garmin Connect."""
     payload = request.get_json(silent=True) or {}
     day_iso = payload.get("date")
     variants = {str(k): int(v) for k, v in (payload.get("variants") or {}).items()}
-    plan = training_plan.build_plan(db.list_sessions(), db.get_settings(), variants)
+    if payload.get("source") == "imported":
+        plan = _load_imported_plan() or {}
+    else:
+        plan = training_plan.build_plan(db.list_sessions(), db.get_settings(), variants)
     day = next((d for d in plan.get("days", []) if d["date"] == day_iso), None)
     if day is None or not day["steps"]:
         return jsonify({"error": "Ese día no tiene una sesión para enviar."}), 400

@@ -287,12 +287,28 @@ async function garminPost(url, body) {
   }
 }
 
+$("#garminShowPassword").addEventListener("change", e => {
+  $("#garminPassword").type = e.target.checked ? "text" : "password";
+});
+
 $("#garminLoginBtn").addEventListener("click", async () => {
+  const pass = $("#garminPassword").value;
+  const btn = $("#garminLoginBtn");
+  if (pass !== pass.trim() && btn.dataset.spaceWarned !== pass) {
+    btn.dataset.spaceWarned = pass;  // un segundo clic la envía tal cual
+    $("#garminAccountMsg").textContent = "⚠️ La contraseña tiene espacios al principio o al final. Si no forman parte de tu contraseña, bórralos; si sí, vuelve a pulsar Conectar.";
+    $("#garminShowPassword").checked = true;
+    $("#garminPassword").type = "text";
+    return;
+  }
   await garminPost("/api/garmin/login", {
     email: $("#garminEmail").value.trim(),
     password: $("#garminPassword").value,
   });
   $("#garminPassword").value = "";  // no la dejamos en la página
+  delete $("#garminLoginBtn").dataset.spaceWarned;
+  $("#garminShowPassword").checked = false;
+  $("#garminPassword").type = "password";
 });
 $("#garminPassword").addEventListener("keydown", e => { if (e.key === "Enter") $("#garminLoginBtn").click(); });
 $("#garminMfaBtn").addEventListener("click", async () => {
@@ -1789,7 +1805,7 @@ function renderPlan(plan) {
     savePlanVariants();
     loadPlan();
   }));
-  $all(".day-garmin").forEach(btn => btn.addEventListener("click", () => sendDayToGarmin(btn)));
+  $("#planDays").querySelectorAll(".day-garmin").forEach(btn => btn.addEventListener("click", () => sendDayToGarmin(btn)));
 }
 
 function stepLabel(st) {
@@ -1876,7 +1892,7 @@ function dayCard(d, plan) {
       <p class="day-why small">${escHtml(d.why)}</p>
       <div class="day-actions">
         ${d.can_regenerate ? `<button class="btn-secondary day-other" data-date="${d.date}">↻ Otra propuesta</button>` : ""}
-        <button class="btn-secondary day-garmin" data-date="${d.date}" ${plan.garmin_upload_available ? "" : "disabled title=\"Conecta tu cuenta de Garmin con correo y contraseña\""}>⌚ Enviar a Garmin</button>
+        <button class="btn-secondary day-garmin" data-date="${d.date}" data-source="${plan.source || "bretoira"}" ${plan.garmin_upload_available ? "" : "disabled title=\"Conecta tu cuenta de Garmin con correo y contraseña\""}>⌚ Enviar a Garmin</button>
         <span class="day-status small"></span>
       </div>`}
   </article>`;
@@ -1890,7 +1906,7 @@ async function sendDayToGarmin(btn) {
     const resp = await fetch("/api/plan/garmin", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ date: btn.dataset.date, variants: planVariants }),
+      body: JSON.stringify({ date: btn.dataset.date, variants: planVariants, source: btn.dataset.source }),
     });
     const r = await resp.json();
     if (!resp.ok) throw new Error(r.error || "No se pudo enviar.");
@@ -1900,6 +1916,163 @@ async function sendDayToGarmin(btn) {
     btn.disabled = false;
   }
 }
+
+/* =====================================================================
+   PLAN CON IA — prompt con tu estado + objetivo + disponibilidad, e
+   importación / exportación del plan en el formato JSON de Bretoira.
+   ===================================================================== */
+function isoDate(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function fillAiPlanForm(st) {
+  $("#aiGoalRaceType").value = st.goal_race_type || "";
+  $("#aiGoalDistance").value = st.goal_distance_km || (RACE_DEFAULT_KM[st.goal_race_type] ?? "");
+  $("#aiGoalElevation").value = st.goal_elevation_m || "";
+  $("#aiGoalDate").value = st.goal_race_date || "";
+  $("#aiGoalTarget").value = st.goal_target_time || "";
+  $("#aiPlanLongDay").value = st.plan_long_run_day || "6";
+  if (st.plan_weeks !== undefined && st.plan_weeks !== null) $("#aiPlanWeeks").value = st.plan_weeks;
+  $("#aiPlanNotes").value = st.plan_notes || "";
+  const days = (st.plan_available_days || "1,3,5,6").split(",").filter(Boolean);
+  $all(".ai-day").forEach(cb => { cb.checked = days.includes(cb.value); });
+  const tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate() + 1);
+  $("#aiPlanStart").value = isoDate(tomorrow);
+  $("#aiGoalElevationLabel").classList.toggle("hidden", st.goal_race_type !== "trail");
+}
+
+$("#aiGoalRaceType").addEventListener("change", () => {
+  const t = $("#aiGoalRaceType").value;
+  if (RACE_DEFAULT_KM[t] != null) $("#aiGoalDistance").value = RACE_DEFAULT_KM[t];
+  $("#aiGoalElevationLabel").classList.toggle("hidden", t !== "trail");
+});
+
+$("#aiPlanPromptBtn").addEventListener("click", (e) => withBusy(e.currentTarget, "⏳ Preparando…", async () => {
+  const body = {
+    goal_race_type: $("#aiGoalRaceType").value,
+    goal_distance_km: $("#aiGoalDistance").value || null,
+    goal_elevation_m: $("#aiGoalElevation").value || null,
+    goal_race_date: $("#aiGoalDate").value || null,
+    goal_target_time: $("#aiGoalTarget").value.trim() || null,
+    plan_long_run_day: $("#aiPlanLongDay").value,
+    plan_weeks: $("#aiPlanWeeks").value,
+    plan_notes: $("#aiPlanNotes").value.trim(),
+    start: $("#aiPlanStart").value || null,
+    days: $all(".ai-day").filter(cb => cb.checked).map(cb => Number(cb.value)),
+  };
+  try {
+    const resp = await fetch("/api/ai-prompt/plan", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || "No se pudo generar el prompt.");
+    showAiPrompt(data.prompt, "Prompt para que la IA te prepare el plan");
+    fillGoalForm(await (await fetch("/api/settings")).json());  // el objetivo se comparte con «Plan 7 días»
+  } catch (err) {
+    showError(err.message);
+    errorBox.scrollIntoView({ behavior: "smooth" });
+  }
+}));
+
+async function importAiPlan(text) {
+  const status = $("#aiPlanImportStatus");
+  status.textContent = "⏳ Importando…";
+  try {
+    const resp = await fetch("/api/plan/import", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }),
+    });
+    const plan = await resp.json();
+    if (!resp.ok) throw new Error(plan.error || "No se pudo importar el plan.");
+    status.textContent = `✅ Plan importado: ${plan.summary.days} días (${plan.summary.first} → ${plan.summary.last}).`;
+    $("#aiPlanImportText").value = "";
+    renderAiPlan(plan);
+    $("#aiPlanContent").scrollIntoView({ behavior: "smooth" });
+  } catch (err) {
+    status.textContent = "❌ " + err.message;
+  }
+}
+
+$("#aiPlanImportBtn").addEventListener("click", () => importAiPlan($("#aiPlanImportText").value));
+$("#aiPlanImportFile").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  if (file) importAiPlan(await file.text());
+  e.target.value = "";
+});
+
+$("#aiPlanExportBtn").addEventListener("click", () => downloadPlanJson("imported"));
+$("#aiPlanDeleteBtn").addEventListener("click", async () => {
+  if (!confirm("¿Borrar el plan importado? Si lo quieres conservar, expórtalo antes.")) return;
+  await fetch("/api/plan/imported", { method: "DELETE" });
+  renderAiPlan(null);
+  $("#aiPlanImportStatus").textContent = "Plan borrado.";
+});
+
+async function downloadPlanJson(source) {
+  try {
+    const qs = source === "imported" ? "source=imported" : `variants=${encodeURIComponent(JSON.stringify(planVariants))}`;
+    const resp = await fetch(`/api/plan/export?${qs}`);
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}));
+      throw new Error(err.error || "No se pudo exportar el plan.");
+    }
+    const name = (resp.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/);
+    downloadBlob(await resp.text(), name ? name[1] : "plan_bretoira.json", "application/json");
+  } catch (err) {
+    showError(err.message);
+    errorBox.scrollIntoView({ behavior: "smooth" });
+  }
+}
+
+function renderAiPlan(plan) {
+  if (!plan) {
+    $("#aiPlanEmpty").classList.remove("hidden");
+    $("#aiPlanContent").classList.add("hidden");
+    return;
+  }
+  $("#aiPlanEmpty").classList.add("hidden");
+  $("#aiPlanContent").classList.remove("hidden");
+  const g = plan.goal_json || {};
+  $("#aiPlanTitle").textContent = plan.title;
+  const goalTxt = [g.carrera, g.distancia_km ? `${fmtNum(g.distancia_km, 1)} km` : "", g.fecha, g.tiempo_objetivo ? `objetivo ${g.tiempo_objetivo}` : ""]
+    .filter(Boolean).join(" · ");
+  const when = plan.imported_at ? `importado el ${new Date(plan.imported_at).toLocaleString("es-ES")}` : "";
+  $("#aiPlanMeta").textContent = [goalTxt, when].filter(Boolean).join(" — ");
+  $("#aiPlanNotesOut").textContent = plan.notes || "";
+  const warn = plan.warnings || [];
+  $("#aiPlanWarnings").innerHTML = warn.map(w => `<li>${escHtml(w)}</li>`).join("");
+  $("#aiPlanWarnings").classList.toggle("hidden", !warn.length);
+  const s = plan.summary;
+  $("#aiPlanWeekStats").innerHTML = [
+    ["Días", s.days], ["Días de entreno", s.run_days], ["Km planificados", fmtNum(s.planned_km, 0)],
+    ["TSS total", fmtNum(s.planned_tss, 0)], ["Del", s.first], ["Al", s.last],
+  ].map(([k, v]) => `<div><span>${k}</span><b>${escHtml(String(v))}</b></div>`).join("");
+  $("#aiPlanGarminNote").textContent = plan.garmin_upload_available
+    ? "Si te gusta una sesión, mándala a tu calendario de Garmin con su botón."
+    : "Para mandar sesiones a tu calendario de Garmin conecta tu cuenta con correo y contraseña (la clave API solo permite leer datos).";
+  // tarjetas, con un separador por semana
+  let html = "", lastWeek = null;
+  plan.days.forEach(d => {
+    const dt = new Date(d.date + "T12:00:00");
+    const monday = new Date(dt); monday.setDate(dt.getDate() - ((dt.getDay() + 6) % 7));
+    const wk = isoDate(monday);
+    if (wk !== lastWeek) {
+      html += `<h4 class="week-sep">Semana del ${monday.toLocaleDateString("es-ES", { day: "numeric", month: "long" })}</h4>`;
+      lastWeek = wk;
+    }
+    html += dayCard(d, plan);
+  });
+  $("#aiPlanDays").innerHTML = html;
+  $("#aiPlanDays").querySelectorAll(".day-garmin").forEach(btn => btn.addEventListener("click", () => sendDayToGarmin(btn)));
+}
+
+async function initAiPlan() {
+  try {
+    fillAiPlanForm(await (await fetch("/api/settings")).json());
+    renderAiPlan(await (await fetch("/api/plan/imported")).json());
+  } catch (e) { /* se reintenta al abrir la pestaña */ }
+}
+
+$("#planExportBtn").addEventListener("click", () => downloadPlanJson("bretoira"));
 
 async function initPlan() {
   loadPlanVariants();
@@ -1914,6 +2087,7 @@ document.addEventListener("DOMContentLoaded", () => {
   loadGarminStatus();
   pollGarminSync();
   initPlan();
+  initAiPlan();
   loadSettings();
   loadHistory();
 });

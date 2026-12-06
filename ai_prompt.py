@@ -357,11 +357,10 @@ def sessions_prompt(entries, sessions, settings):
     return "\n\n".join(p for p in parts if p)
 
 
-def general_prompt(sessions, settings):
-    """Estado general: carga, semanas, perfil de potencia, objetivo y pedido de plan."""
-    today = date.today()
-    parts = [INSTRUCTIONS_GENERAL, "---", f"Fecha de hoy: {_date(today)}"]
-
+def _state_blocks(sessions, settings, today):
+    """Bloques de datos del estado general: umbrales, objetivo, carga de hoy,
+    12 semanas, perfil de potencia y sesiones de las 6 semanas previas."""
+    parts = []
     running = [s for s in sessions if (s.get("sport") or "") in analysis.RUNNING_SPORTS]
     window = int(analysis._to_float(settings.get("power_window_days")) or 42)
     cp_info = analysis.compute_critical_power_history(running, window)
@@ -398,5 +397,98 @@ def general_prompt(sessions, settings):
     prev = _previous_sessions(now, sessions)
     if prev:
         parts.append(prev)
+    return parts
+
+
+def general_prompt(sessions, settings):
+    """Estado general: carga, semanas, perfil de potencia, objetivo y pedido de plan."""
+    today = date.today()
+    parts = [INSTRUCTIONS_GENERAL, "---", f"Fecha de hoy: {_date(today)}"]
+    parts += _state_blocks(sessions, settings, today)
     parts.append("Con todos estos datos, haz tu valoración como entrenador y propón los 7 próximos días.")
+    return "\n\n".join(parts)
+
+
+INSTRUCTIONS_PLAN = f"""Actúa como un entrenador experto en carrera de fondo y trail running, con conocimientos de fisiología del ejercicio y entrenamiento por potencia y por pulso.
+
+Te paso mi estado actual (forma, fatiga y carga), mis últimas semanas de entrenamiento y mis sesiones de las 6 semanas anteriores, exportados de mi reloj Garmin, junto con mi objetivo y mi disponibilidad. {PRIVACY_NOTE}
+
+Basándote ÚNICAMENTE en estos datos, diseña mi plan de entrenamiento para el período indicado:
+1. Ajusta el volumen y la intensidad a mi estado actual (no subas la carga semanal bruscamente) y a la fase en la que estoy según el tiempo que falta para la carrera.
+2. Usa SOLO los días disponibles que indico; el resto, descanso. La tirada larga, en el día indicado.
+3. Que las sesiones sean variadas y amenas (cambios de ritmo, pirámides, fartlek, cuestas, progresivos, bloques a ritmo de carrera…), con un reparto de intensidades sensato (la mayor parte del tiempo suave).
+4. Cada sesión, detallada por tramos: calentamiento, partes principales, series con sus recuperaciones y vuelta a la calma, con duración o distancia, ritmo (min/km) y potencia (W) objetivo de cada tramo. Usa la tabla de equivalencias potencia–ritmo que te doy para que ambos objetivos sean coherentes con mis datos.
+5. Si el objetivo no te parece realista con el tiempo disponible, dilo y propón uno alternativo, pero diseña igualmente el plan.
+
+{UNITS_NOTE}"""
+
+
+def _pace_power_table(k, cp):
+    """Equivalencias potencia -> ritmo observadas en las sesiones del atleta."""
+    if not k or not cp:
+        return None
+    rows = []
+    for pct in (0.65, 0.72, 0.80, 0.88, 0.92, 0.97, 1.00, 1.05, 1.10, 1.20):
+        w = cp * pct
+        rows.append([f"{pct * 100:.0f} % CP", _f(w, 0), training_plan.fmt_pace(w * k)])
+    return ("## Equivalencias potencia–ritmo en llano (calculadas con la relación entre potencia y "
+            "velocidad de mis sesiones)\n" + _table(["Intensidad", "Potencia W", "Ritmo /km"], rows))
+
+
+def plan_prompt(sessions, settings, req):
+    """Prompt para que una IA diseñe el plan y lo devuelva en el formato JSON
+    que Bretoira puede importar (ver plan_exchange.py).
+    req: start (date), weeks (int o None = hasta la carrera), days (lista de
+    0=lunes … 6=domingo), long_day (int), notes (texto libre)."""
+    import plan_exchange  # evita importación circular al cargar el módulo
+
+    today = date.today()
+    start = req.get("start") or today + timedelta(days=1)
+    goal = training_plan.goal_from_settings(settings)
+    if req.get("weeks"):
+        end = start + timedelta(days=7 * int(req["weeks"]) - 1)
+    elif goal and goal.get("race_date") and goal["race_date"] >= start:
+        end = goal["race_date"]
+    else:
+        end = start + timedelta(days=27)
+    days = sorted(set(req.get("days") or []))
+    prof = training_plan.athlete_profile(sessions, settings)
+
+    parts = [INSTRUCTIONS_PLAN, "---", f"Fecha de hoy: {_date(today)}"]
+    parts += _state_blocks(sessions, settings, today)
+    table = _pace_power_table(prof.get("speed_per_watt"), prof.get("cp_w"))
+    if table:
+        parts.append(table)
+
+    cond = ["## Condiciones del plan",
+            f"- Período a planificar: del {_date(start)} al {_date(end)} ({(end - start).days + 1} días), "
+            "un elemento en «dias» por CADA fecha del período, también los de descanso."]
+    if days:
+        cond.append("- Días que puedo entrenar: " + ", ".join(WEEKDAYS[d] for d in days)
+                    + f" ({len(days)} por semana). El resto, descanso.")
+    if req.get("long_day") is not None:
+        cond.append(f"- Día preferido para la tirada larga: {WEEKDAYS[int(req['long_day'])]}.")
+    if goal and goal.get("race_date") and start <= goal["race_date"] <= end:
+        cond.append(f"- El día de la carrera ({_date(goal['race_date'])}) incluye la carrera como sesión de tipo «carrera».")
+    notes = (req.get("notes") or "").strip()
+    if notes:
+        cond.append(f"- Otras indicaciones mías: {notes[:1500]}")
+    parts.append("\n".join(cond))
+
+    parts.append(
+        "## Formato de la respuesta (IMPORTANTE)\n"
+        "Primero explica en pocas frases el enfoque del plan. Después devuelve el plan COMPLETO en un único "
+        "bloque ```json``` que siga EXACTAMENTE este formato (es el que importa mi aplicación):\n\n"
+        "```json\n" + plan_exchange.SCHEMA_EXAMPLE + "\n```\n\n"
+        "Reglas del JSON:\n"
+        "- «fecha» en formato AAAA-MM-DD; un día por fecha, en orden, sin saltar ninguno.\n"
+        "- «tipo» del día: descanso, suave, calidad, larga o carrera.\n"
+        "- «tipo» del tramo: calentamiento, continuo, fuerte, recuperacion o vuelta_calma.\n"
+        "- Cada tramo lleva «minutos» o «metros» (no ambos), y «zona»: recuperacion, suave, larga, alegre, "
+        "tempo, umbral, vo2, velocidad, cuesta o ritmo_carrera.\n"
+        "- «ritmo» como [\"rápido\", \"lento\"] en min:seg por km y «potencia» como [mínimo, máximo] en vatios.\n"
+        "- Las series van dentro de {\"repetir\": N, \"tramos\": [...]}.\n"
+        "- Los días de descanso, sin «tramos».\n"
+        "- Sin comentarios dentro del JSON. Si el plan es largo, no lo resumas ni lo cortes: escríbelo entero."
+    )
     return "\n\n".join(parts)

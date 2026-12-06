@@ -240,6 +240,7 @@ input:focus, select:focus { border-color: var(--primary); outline: none; box-sha
 .garmin-account p { margin: 8px 0 0; }
 .garmin-section-title { margin: 16px 0 4px; font-size: 1.05rem; }
 #garminAccountMsg { margin-top: 8px; }
+.show-pass { display: block; margin-top: 6px; color: var(--muted); cursor: pointer; }
 #garminRecentList { margin-top: 10px; overflow-x: auto; }
 #garminRecentList table { width: 100%; }
 
@@ -494,6 +495,28 @@ table.data-table td.num { text-align: right; }
 .day-why { color: var(--muted); margin: 8px 0 0; }
 .day-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
 .day-actions .btn-secondary { margin-right: 0; }
+
+/* --- Plan con IA ------------------------------------------------------ */
+.ai-step { margin: 22px 0 6px; font-size: 1.15rem; }
+.weekday-picker { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 12px; margin: 12px 0 0; display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.weekday-picker legend { font-size: 0.85rem; color: var(--muted); padding: 0 4px; }
+.weekday-picker label { display: flex; align-items: center; gap: 4px; font-family: var(--font-display); font-weight: 600; font-size: 1.05rem; cursor: pointer; }
+.ai-notes { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; font-size: 0.85rem; color: var(--muted); }
+.ai-notes textarea, #aiPlanImportText {
+  width: 100%; font-family: var(--font-body); font-size: 0.9rem; color: var(--text);
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 10px; resize: vertical;
+}
+#aiPlanImportText { font-family: var(--font-data); font-size: 0.8rem; margin-top: 6px; }
+.ai-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+.ai-actions .btn-primary, .ai-actions .btn-secondary { margin-right: 0; }
+.ai-actions .muted-inline { margin: 0; }
+.file-btn { display: inline-flex; align-items: center; }
+.ai-plan-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; margin-top: 8px; }
+.ai-plan-head h3 { margin: 0; }
+.ai-plan-notes { background: var(--surface-2); border-left: 4px solid var(--primary); padding: 10px 14px; border-radius: 0 var(--radius-sm) var(--radius-sm) 0; white-space: pre-line; }
+.ai-plan-notes:empty { display: none; }
+.ai-plan-warnings { background: color-mix(in srgb, var(--warn) 12%, var(--surface)); border-left: 4px solid var(--warn); padding: 8px 14px 8px 30px; border-radius: 0 var(--radius-sm) var(--radius-sm) 0; font-size: 0.86rem; }
+.week-sep { margin: 14px 0 2px; font-size: 1.05rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
 
 /* --- Ventana del prompt para IA --------------------------------------- */
 .ai-dialog {

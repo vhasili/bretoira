@@ -84,6 +84,17 @@ En **🗓️ Plan 7 días** carga tu carrera (tipo, distancia, desnivel si es tr
 - detalla cada sesión en **tramos** con duración o distancia, **ritmo y potencia**, y un esquema de intensidad;
 - **↻ Otra propuesta** cambia la sesión de un día; **⌚ Enviar a Garmin** la crea en tu calendario ese día (necesita la Opción 2).
 
+### Plan de entrenamiento con IA
+
+En la pestaña **🤖 Plan con IA**:
+
+1. Indica tu carrera (tipo, distancia, fecha, tiempo objetivo), desde cuándo y cuántas semanas quieres planificar, **qué días puedes entrenar**, el día de la tirada larga y cualquier otra indicación (molestias, terreno, gimnasio…).
+2. Pulsa **"🤖 Generar prompt para la IA"**: junta tu estado de forma y carga, las últimas 12 semanas, tus sesiones de las 6 semanas anteriores, tu perfil de potencia, una tabla de equivalencias potencia–ritmo sacada de tus sesiones y las condiciones del plan. Le pide a la IA que responda con un **JSON en el formato de Bretoira**.
+3. Pega la respuesta completa de la IA (o un archivo `.json`) y pulsa **"⬆ Importar plan"**. Bretoira lo muestra por semanas, cada día con su esquema, tramos, ritmos y potencias; si la IA solo dio el ritmo (o solo la potencia) calcula el otro con tus datos, y avisa de lo que no haya podido entender.
+4. Desde ahí puedes **enviar cada día a tu calendario de Garmin**, **exportar** el plan en JSON o **borrarlo**. La propuesta de **🗓️ Plan 7 días** también se puede exportar en el mismo formato.
+
+Consejo: pide planes de 1 a 4 semanas; con más, algunas IA cortan la respuesta. Si pasa, pídele que «continúe el JSON».
+
 ### Prompt para tu entrenador IA
 
 - **Una sesión**: **🤖 Prompt para IA** al analizar, o **Prompt IA** en su fila del historial.
@@ -124,6 +135,7 @@ bretoira/
 ├── session_tools.py       ← sesiones guardadas: explicación y JSON para IA
 ├── training_plan.py       ← plan de 7 días y exportación a Garmin
 ├── ai_prompt.py           ← prompts anonimizados para IA
+├── plan_exchange.py       ← formato JSON de los planes (importar / exportar)
 ├── garmin_personal_api.py ← API personal oficial de Garmin (clave API)
 ├── garmin_client.py       ← conexión con correo y contraseña (garminconnect)
 ├── garmin_sync.py         ← sincronización y búsqueda de actividades

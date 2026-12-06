@@ -30,6 +30,7 @@ de login en cualquier momento y romperla; en ese caso actualízala con
 """
 
 import contextlib
+import logging
 import threading
 from pathlib import Path
 
@@ -63,12 +64,28 @@ def _require_library():
         )
 
 
+def _detail(e):
+    """Primera línea del motivo que dio Garmin / la librería (nunca incluye
+    la contraseña), para poder saber POR QUÉ se rechazó el inicio de sesión."""
+    text = " ".join(str(e).split())
+    return (text[:240] + "…") if len(text) > 240 else text
+
+
+LOGIN_TIPS = (
+    " Posibles causas: correo o contraseña incorrectos; tu cuenta de Garmin se abre con Google o Apple "
+    "(entonces no tiene contraseña propia: créala en Garmin Connect con «¿Olvidaste la contraseña?»); "
+    "la verificación en dos pasos; o Garmin bloqueando temporalmente inicios de sesión automáticos "
+    "(espera un rato y prueba de nuevo)."
+)
+
+
 def _friendly(e):
     if isinstance(e, GarminConnectTooManyRequestsError):
-        return GarminError("Garmin bloqueó temporalmente los intentos de inicio de sesión. Espera unos minutos y prueba de nuevo.")
+        return GarminError("Garmin bloqueó temporalmente los intentos de inicio de sesión. Espera unos minutos y prueba de nuevo."
+                           f" (Garmin dijo: {_detail(e)})")
     if isinstance(e, GarminConnectAuthenticationError):
-        return GarminError("Garmin rechazó el inicio de sesión: revisa el correo y la contraseña (o el código de verificación).")
-    return GarminError(f"No se pudo conectar con Garmin: {e}")
+        return GarminError(f"Garmin rechazó el inicio de sesión. Motivo que dio Garmin: «{_detail(e)}».{LOGIN_TIPS}")
+    return GarminError(f"No se pudo conectar con Garmin: {_detail(e)}")
 
 
 def _save_tokens(client):
@@ -103,6 +120,51 @@ def status():
         }
 
 
+class _StrategyLog(logging.Handler):
+    """Recoge los avisos de la librería durante el login: qué forma de inicio
+    de sesión probó y por qué falló (la librería ya oculta contraseña y datos
+    de la cuenta en esos mensajes)."""
+
+    def __init__(self):
+        super().__init__(level=logging.WARNING)
+        self.lines = []
+
+    def emit(self, record):
+        with contextlib.suppress(Exception):
+            self.lines.append(" ".join(record.getMessage().split())[:200])
+
+
+@contextlib.contextmanager
+def _capture_strategies():
+    handler = _StrategyLog()
+    logger = logging.getLogger("garminconnect")
+    logger.addHandler(handler)
+    try:
+        yield handler
+    finally:
+        logger.removeHandler(handler)
+
+
+def _try_login(email, password, skip=()):
+    client = Garmin(email, password, return_on_mfa=True)
+    with contextlib.suppress(AttributeError):
+        client.client.skip_strategies = set(skip)
+    with _capture_strategies() as log:
+        try:
+            result, state = client.login()
+        except Exception as e:
+            e.strategy_log = log.lines  # para mostrar el diagnóstico
+            raise
+    return client, result, state
+
+
+def _with_diagnosis(error, exc):
+    lines = getattr(exc, "strategy_log", None) or []
+    if lines:
+        return GarminError(f"{error} Detalle de cada intento: " + " | ".join(lines[-5:]))
+    return error
+
+
 def login(email, password):
     """Inicia sesión. Devuelve "ok" o "needs_mfa" (si tu cuenta tiene
     verificación en dos pasos: Garmin te manda un código por correo/SMS)."""
@@ -112,11 +174,40 @@ def login(email, password):
         raise GarminError("Introduce el correo y la contraseña de Garmin Connect.")
     with _lock:
         _pending_mfa = None
-        client = Garmin(email, password, return_on_mfa=True)
         try:
-            result, state = client.login()
+            client, result, state = _try_login(email, password)
+        except GarminConnectAuthenticationError as e:
+            # La librería corta en cuanto una vía de inicio de sesión dice
+            # "contraseña incorrecta". Pero:
+            #  * la página "widget" a veces lo dice por un bloqueo antibots, y
+            #  * la vía "app móvil" rechaza algunas cuentas que la web acepta.
+            # Hacemos UN solo reintento por la vía web (portal), la misma que
+            # usa el navegador. Uno solo, para no acumular intentos fallidos
+            # que puedan bloquear la cuenta.
+            msg = str(e).lower()
+            if "widget" in msg:
+                skip = {"widget+cffi"}
+            elif "invalid username or password" in msg:
+                skip = {"mobile+cffi", "mobile+requests", "widget+cffi"}
+            else:
+                raise _with_diagnosis(_friendly(e), e) from e
+            try:
+                client, result, state = _try_login(email, password, skip=skip)
+            except GarminConnectAuthenticationError as e2:
+                err = _friendly(e2)
+                if "mobile+cffi" in skip:
+                    err = GarminError(
+                        "Garmin rechazó el correo y la contraseña tanto por la vía de la app como por la "
+                        "vía web, así que lo que llega a Garmin no coincide con tu cuenta. Revisa que no "
+                        "haya espacios al principio o al final, que el navegador no haya autocompletado "
+                        "otra contraseña guardada, y que sea el mismo correo con el que entras en "
+                        f"connect.garmin.com. (Garmin dijo: «{_detail(e2)}»)"
+                    )
+                raise _with_diagnosis(err, e2) from e2
+            except Exception as e2:
+                raise _with_diagnosis(_friendly(e2), e2) from e2
         except Exception as e:
-            raise _friendly(e) from e
+            raise _with_diagnosis(_friendly(e), e) from e
         if result == "needs_mfa":
             _pending_mfa = (client, state)
             return "needs_mfa"
