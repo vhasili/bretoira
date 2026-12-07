@@ -15,7 +15,7 @@ Corre **en tu ordenador**: tus archivos se analizan en local y no se suben a nin
 - **Análisis de cada sesión**: mapa, gráficos (FC, potencia, ritmo, cadencia corregida, altitud, tiempo de contacto, oscilación vertical, zancada, eficiencia aeróbica), zonas de pulso y de potencia, curva de potencia, vueltas y todos los datos del archivo en tablas. Incluye una **explicación en lenguaje claro** de la sesión.
 - **Historial y carga**: TSS, forma (CTL), fatiga (ATL), frescura (TSB), ACWR, rampa, monotonía y strain, volumen semanal, distribución de intensidad (80/20), Potencia Crítica y su evolución, curva de potencia actual, HRV, desacople aeróbico y deriva del tiempo de contacto.
 - **Plan de entrenamiento**: según tu carrera objetivo (maratón, media, 10K, rápida o trail), la fecha, el tiempo que buscas, tus días disponibles y tu estado actual. Bretoira te propone los próximos 7 días, o le pides a una IA un plan de varias semanas y lo importas. Cada sesión viene en tramos con duración, ritmo y potencia, y se envía al **calendario de Garmin a través de intervals.icu**, desde donde llega a tu reloj.
-- **Integración con Garmin Connect**: sincronización automática de tus carreras con la **clave API personal** de Garmin (o con tu cuenta), importación desde un enlace o desde el `.zip` exportado, y búsqueda de las actividades que faltan.
+- **Integración con Garmin Connect**: sincronización automática de tus carreras con la **clave API personal** de Garmin, importación desde un enlace o desde el `.zip` exportado, y búsqueda de las actividades que faltan.
 - **Prompt para una IA entrenadora**: arma un texto listo para pegar en ChatGPT, Claude, Gemini, etc., con tus datos **anonimizados** (sin nombres, lugares, GPS ni identificadores), para pedir una segunda opinión sin instalar ninguna IA.
 - **Exportación** a JSON completo, CSV y JSON compacto para IA.
 
@@ -58,8 +58,8 @@ y abre **http://127.0.0.1:5000**. En macOS/Linux la clave API de Garmin se guard
 
 Despliega **"Cuenta de Garmin Connect"** debajo del recuadro:
 
-- **Opción 1 — Clave API personal (recomendada).** En Garmin Connect web: **Configuración → Clave de API personal** (https://connect.garmin.com/app/settings/personalApiToken) → **Crear clave** → cópiala (Garmin la muestra una sola vez) y pégala en Bretoira. Desde ese momento, **cada vez que abres Bretoira (y cada hora) se bajan solas las carreras de los últimos 6 meses** que todavía no tengas. La clave **solo permite leer** datos.
-- **Opción 2 — Correo y contraseña.** Alternativa a la clave API para **bajar tus actividades**. La contraseña se usa una vez y **no se guarda**: queda un token de sesión en `data/garmin_tokens/`. Usa la librería no oficial `garminconnect`; si Garmin cambia su login, actualízala con `python -m pip install -U garminconnect`.
+- **Clave API personal.** En Garmin Connect web: **Configuración → Clave de API personal** (https://connect.garmin.com/app/settings/personalApiToken) → **Crear clave** → cópiala (Garmin la muestra una sola vez) y pégala en Bretoira. Desde ese momento, **cada vez que abres Bretoira (y cada hora) se bajan solas las carreras de los últimos 6 meses** que todavía no tengas. La clave **solo permite leer** datos.
+- Bretoira **no pide tu correo ni tu contraseña de Garmin**: solo usa la clave API oficial, que es de solo lectura.
 
 Además: **"Buscar actividades que faltan"** (últimos 6 meses, o todo el historial con su casilla), **"Sincronizar ahora"**, pegar el **enlace** de una actividad, o arrastrar el `.zip` de **⚙ → Exportar original**.
 
@@ -134,7 +134,7 @@ El prompt lleva **solo datos y métricas** (no las conclusiones de Bretoira) y e
 
 ## Privacidad
 
-- Todo se guarda en la carpeta **`data/`** de tu ordenador: historial (`history.db`), copias de tus `.fit` originales, las claves API de Garmin y de intervals.icu (cifradas con tu usuario de Windows) y el token de sesión de Garmin.
+- Todo se guarda en la carpeta **`data/`** de tu ordenador: historial (`history.db`), copias de tus `.fit` originales, las claves API de Garmin y de intervals.icu (cifradas con tu usuario de Windows).
 - **`data/` nunca se sube a GitHub** (está en `.gitignore`). Si compartes la carpeta del programa por otro medio, borra antes `data/`.
 - Bretoira solo se conecta a internet para hablar con Garmin Connect y con intervals.icu (si los configuras) y para cargar el mapa (OpenStreetMap), las fuentes y las librerías de gráficos.
 
@@ -149,7 +149,6 @@ El prompt lleva **solo datos y métricas** (no las conclusiones de Bretoira) y e
 - **"disk I/O error" al guardar**: mueve la carpeta fuera de OneDrive/Dropbox/Google Drive.
 - **Una sesión no se puede abrir con "Ver"**: falta su archivo original; vuelve a subir su `.fit` (no se duplica).
 - **Garmin rechaza la clave API**: puede haber vencido; crea una nueva en Garmin Connect.
-- **Garmin rechaza el correo y la contraseña (401) aunque son correctos**: es un fallo conocido de la librería de inicio de sesión con Garmin en algunos equipos. No afecta a los planes: las sesiones se envían al reloj con intervals.icu. Para bajar actividades usa la clave API (Opción 1).
 
 ---
 
@@ -166,7 +165,6 @@ bretoira/
 ├── plan_exchange.py       ← formato JSON de los planes (importar / exportar)
 ├── intervals_client.py    ← envío de sesiones al calendario de intervals.icu
 ├── garmin_personal_api.py ← API personal oficial de Garmin (clave API)
-├── garmin_client.py       ← conexión con correo y contraseña (garminconnect)
 ├── garmin_sync.py         ← sincronización y búsqueda de actividades
 ├── db.py                  ← historial local (SQLite)
 ├── requirements.txt       ← dependencias de Python
@@ -197,4 +195,4 @@ En resumen (el texto que vale es el de `LICENSE`):
 
 ### Componentes de terceros
 
-Flask (BSD-3-Clause), fitparse (MIT), garminconnect (MIT), curl_cffi (MIT), requests (Apache-2.0), ua-generator (Apache-2.0), Leaflet (BSD-2-Clause), Chart.js (MIT), fuentes Barlow Condensed e IBM Plex (SIL Open Font License) y mapas de OpenStreetMap (© colaboradores de OpenStreetMap, ODbL). Garmin y Garmin Connect son marcas de Garmin Ltd.; Bretoira no está afiliado a Garmin.
+Flask (BSD-3-Clause), fitparse (MIT), requests (Apache-2.0), Leaflet (BSD-2-Clause), Chart.js (MIT), fuentes Barlow Condensed e IBM Plex (SIL Open Font License) y mapas de OpenStreetMap (© colaboradores de OpenStreetMap, ODbL). Garmin y Garmin Connect son marcas de Garmin Ltd.; Bretoira no está afiliado a Garmin.

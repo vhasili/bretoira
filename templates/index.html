@@ -95,7 +95,7 @@
     <details id="garminAccount" class="garmin-account">
       <summary>Cuenta de Garmin Connect: <span id="garminAccountState">comprobando…</span></summary>
 
-      <h4 class="garmin-section-title">Opción 1 (recomendada): clave API personal de Garmin</h4>
+      <h4 class="garmin-section-title">Clave API personal de Garmin</h4>
       <div id="garminApiKeyForm" class="hidden">
         <p class="small">Créala en <a href="https://connect.garmin.com/app/settings/personalApiToken" target="_blank" rel="noopener">Garmin Connect → Clave de API personal</a>
           (“Crear clave”, elige el vencimiento y cópiala: Garmin la muestra una sola vez). Pégala aquí:
@@ -112,28 +112,6 @@
         <div id="garminRecentList"></div>
       </div>
 
-      <h4 class="garmin-section-title">Opción 2: correo y contraseña</h4>
-      <div id="garminLoginForm" class="hidden">
-        <p class="small">Conecta tu cuenta una vez y Bretoira baja la actividad directo desde el enlace.
-          Tu contraseña se usa solo para iniciar sesión y <strong>no se guarda</strong>: queda guardado el token de sesión de Garmin
-          (en <code>data/garmin_tokens</code>), que dura meses.</p>
-        <div class="garmin-link-row">
-          <input type="email" id="garminEmail" placeholder="Correo de Garmin Connect" autocomplete="username">
-          <input type="password" id="garminPassword" placeholder="Contraseña" autocomplete="off">
-          <button id="garminLoginBtn" class="btn-secondary">Conectar</button>
-        </div>
-        <label class="small show-pass"><input type="checkbox" id="garminShowPassword"> Mostrar la contraseña (para comprobar que es la correcta y que el navegador no puso otra)</label>
-      </div>
-      <div id="garminMfaForm" class="hidden">
-        <p class="small">Garmin te mandó un código de verificación (correo o SMS). Escríbelo aquí:</p>
-        <div class="garmin-link-row">
-          <input type="text" id="garminMfaCode" placeholder="Código de verificación" inputmode="numeric" autocomplete="one-time-code">
-          <button id="garminMfaBtn" class="btn-secondary">Verificar</button>
-        </div>
-      </div>
-      <div id="garminConnectedBox" class="hidden">
-        <button id="garminLogoutBtn" class="btn-secondary">Desconectar (borrar token guardado)</button>
-      </div>
       <div id="garminAccountMsg" class="small"></div>
     </details>
     <div id="fileInfo" class="hidden">

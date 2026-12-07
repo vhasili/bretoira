@@ -246,25 +246,12 @@ function showGarminResult(result) {
   renderResults(result);
 }
 
-/* ---- Cuenta de Garmin Connect (login una vez, se guarda solo el token) ---- */
+/* ---- Cuenta de Garmin Connect (clave API personal, solo lectura) ---- */
 function renderGarminAccount(st) {
   const show = (id, on) => $(id).classList.toggle("hidden", !on);
-  if (!st.library_installed && !st.api_key_configured) {
-    $("#garminAccountState").textContent = "no disponible";
-    $("#garminAccountMsg").textContent = "Falta la librería 'garminconnect': cierra Bretoira y ábrelo de nuevo con iniciar.bat.";
-    show("#garminLoginForm", false); show("#garminMfaForm", false); show("#garminConnectedBox", false);
-    return;
-  }
-  $("#garminAccountState").textContent = st.api_key_configured
-    ? "clave API guardada ✅"
-    : st.connected
-      ? `conectada${st.name ? " (" + st.name + ")" : ""} ✅`
-      : (st.waiting_mfa ? "esperando código de verificación" : "no conectada (opcional)");
+  $("#garminAccountState").textContent = st.api_key_configured ? "clave API guardada ✅" : "sin clave API (opcional)";
   show("#garminApiKeyForm", !st.api_key_configured);
   show("#garminApiKeyBox", st.api_key_configured);
-  show("#garminLoginForm", !st.connected && !st.waiting_mfa);
-  show("#garminMfaForm", !st.connected && st.waiting_mfa);
-  show("#garminConnectedBox", st.connected);
 }
 
 async function garminPost(url, body) {
@@ -278,44 +265,12 @@ async function garminPost(url, body) {
     });
     const data = await resp.json();
     if (!resp.ok) throw new Error(data.error || "Error al conectar con Garmin.");
-    msg.textContent = data.status === "needs_mfa" ? ""
-      : url.endsWith("/apikey") ? "✅ Clave API comprobada con Garmin y guardada."
-      : (data.connected ? "✅ Cuenta conectada." : "");
+    msg.textContent = "✅ Clave API comprobada con Garmin y guardada.";
     renderGarminAccount(data);
   } catch (err) {
     msg.textContent = "❌ " + err.message;
   }
 }
-
-$("#garminShowPassword").addEventListener("change", e => {
-  $("#garminPassword").type = e.target.checked ? "text" : "password";
-});
-
-$("#garminLoginBtn").addEventListener("click", async () => {
-  const pass = $("#garminPassword").value;
-  const btn = $("#garminLoginBtn");
-  if (pass !== pass.trim() && btn.dataset.spaceWarned !== pass) {
-    btn.dataset.spaceWarned = pass;  // un segundo clic la envía tal cual
-    $("#garminAccountMsg").textContent = "⚠️ La contraseña tiene espacios al principio o al final. Si no forman parte de tu contraseña, bórralos; si sí, vuelve a pulsar Conectar.";
-    $("#garminShowPassword").checked = true;
-    $("#garminPassword").type = "text";
-    return;
-  }
-  await garminPost("/api/garmin/login", {
-    email: $("#garminEmail").value.trim(),
-    password: $("#garminPassword").value,
-  });
-  $("#garminPassword").value = "";  // no la dejamos en la página
-  delete $("#garminLoginBtn").dataset.spaceWarned;
-  $("#garminShowPassword").checked = false;
-  $("#garminPassword").type = "password";
-});
-$("#garminPassword").addEventListener("keydown", e => { if (e.key === "Enter") $("#garminLoginBtn").click(); });
-$("#garminMfaBtn").addEventListener("click", async () => {
-  await garminPost("/api/garmin/mfa", { code: $("#garminMfaCode").value });
-  $("#garminMfaCode").value = "";
-});
-$("#garminLogoutBtn").addEventListener("click", () => garminPost("/api/garmin/logout"));
 
 /* ---- Sincronización automática de carreras (con clave API) ---- */
 let garminSyncTimer = null;
@@ -490,7 +445,7 @@ async function loadGarminStatus() {
   try {
     const st = await (await fetch("/api/garmin/status")).json();
     renderGarminAccount(st);
-    if (!st.connected) $("#garminAccount").open = false;
+    $("#garminAccount").open = !st.api_key_configured;
   } catch (err) {
     $("#garminAccountState").textContent = "no disponible";
   }

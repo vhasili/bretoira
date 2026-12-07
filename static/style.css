@@ -240,7 +240,6 @@ input:focus, select:focus { border-color: var(--primary); outline: none; box-sha
 .garmin-account p { margin: 8px 0 0; }
 .garmin-section-title { margin: 16px 0 4px; font-size: 1.05rem; }
 #garminAccountMsg { margin-top: 8px; }
-.show-pass { display: block; margin-top: 6px; color: var(--muted); cursor: pointer; }
 #garminRecentList { margin-top: 10px; overflow-x: auto; }
 #garminRecentList table { width: 100%; }
 

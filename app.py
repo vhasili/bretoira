@@ -40,7 +40,6 @@ from flask import Flask, jsonify, render_template, request
 
 import analysis
 import db
-import garmin_client
 import garmin_personal_api
 import garmin_sync
 import session_tools
@@ -494,19 +493,7 @@ def garmin_link():
         result["imported_from"] = f"Garmin Connect, API personal (actividad {activity_id})"
         return jsonify({"status": "ok", "activity_id": activity_id, "result": result})
 
-    # Con la cuenta conectada (usuario y contraseña), también lo baja directamente.
-    if garmin_client.status()["connected"]:
-        try:
-            data = garmin_client.download_original(activity_id)
-            result = _parse_upload(io.BytesIO(data), f"{activity_id}.zip")
-        except garmin_client.GarminError as e:
-            return jsonify({"error": str(e)}), 400
-        except Exception as e:
-            return jsonify({"error": f"Se bajó la actividad pero no se pudo leer: {e}"}), 400
-        result["imported_from"] = f"Garmin Connect (actividad {activity_id})"
-        return jsonify({"status": "ok", "activity_id": activity_id, "result": result})
-
-    # Sin cuenta conectada: la descarga la hace el navegador (ver garmin_check).
+    # Sin clave API: la descarga la hace el navegador (ver garmin_check).
     return jsonify({
         "status": "browser",
         "activity_id": activity_id,
@@ -517,7 +504,7 @@ def garmin_link():
 
 @app.route("/api/garmin/status")
 def garmin_status():
-    return jsonify({**garmin_client.status(), "api_key_configured": garmin_personal_api.is_configured()})
+    return jsonify({"api_key_configured": garmin_personal_api.is_configured()})
 
 
 @app.route("/api/garmin/apikey", methods=["POST"])
@@ -546,7 +533,7 @@ def garmin_sync_now():
 def garmin_missing():
     """Actividades de tu cuenta de Garmin que no están en el historial."""
     if garmin_sync.connection() is None:
-        return jsonify({"error": "Primero guarda tu clave API de Garmin (o conecta tu cuenta)."}), 400
+        return jsonify({"error": "Primero guarda tu clave API personal de Garmin."}), 400
     only_running = request.args.get("all_types") != "1"
     # por defecto, los 6 meses previos; con ?all_history=1, todo el historial
     start = None if request.args.get("all_history") == "1" else garmin_sync.history_start()
@@ -581,34 +568,6 @@ def garmin_recent():
         return jsonify(garmin_personal_api.recent_activities())
     except garmin_personal_api.PersonalApiError as e:
         return jsonify({"error": str(e)}), 400
-
-
-@app.route("/api/garmin/login", methods=["POST"])
-def garmin_login():
-    payload = request.get_json(silent=True) or {}
-    try:
-        result = garmin_client.login(payload.get("email"), payload.get("password"))
-    except garmin_client.GarminError as e:
-        return jsonify({"error": str(e)}), 400
-    return jsonify({"status": result, **garmin_client.status(),
-                    "api_key_configured": garmin_personal_api.is_configured()})
-
-
-@app.route("/api/garmin/mfa", methods=["POST"])
-def garmin_mfa():
-    payload = request.get_json(silent=True) or {}
-    try:
-        garmin_client.submit_mfa(payload.get("code"))
-    except garmin_client.GarminError as e:
-        return jsonify({"error": str(e)}), 400
-    return jsonify({"status": "ok", **garmin_client.status(),
-                    "api_key_configured": garmin_personal_api.is_configured()})
-
-
-@app.route("/api/garmin/logout", methods=["POST"])
-def garmin_logout():
-    garmin_client.logout()
-    return garmin_status()
 
 
 @app.route("/api/garmin/check/<activity_id>")

@@ -17,9 +17,8 @@
 """
 garmin_sync.py — traer actividades de Garmin Connect al historial de Bretoira.
 
-Funciona con cualquiera de las dos conexiones:
-  * clave API personal (garmin_personal_api.py) — la recomendada,
-  * correo y contraseña (garmin_client.py).
+Usa la clave API personal de Garmin (garmin_personal_api.py), la vía
+oficial de solo lectura.
 
 Dos usos:
   1. Sincronización automática: al abrir Bretoira y cada SYNC_INTERVAL_S,
@@ -41,7 +40,6 @@ import time
 from pathlib import Path
 
 import db
-import garmin_client
 import garmin_personal_api
 
 FIT_DIR = Path(__file__).parent / "data" / "garmin_fit"
@@ -71,12 +69,8 @@ class SyncError(Exception):
 # ---------------------------------------------------------------------------
 
 def connection():
-    """'api_key', 'password' o None."""
-    if garmin_personal_api.is_configured():
-        return "api_key"
-    if garmin_client.status()["connected"]:
-        return "password"
-    return None
+    """'api_key' o None."""
+    return "api_key" if garmin_personal_api.is_configured() else None
 
 
 def _list_page(start, limit, start_date=None, end_date=None):
@@ -89,19 +83,11 @@ def _list_page(start, limit, start_date=None, end_date=None):
         if not resp.ok:
             raise SyncError(f"Garmin respondió {resp.status_code} al listar las actividades.")
         return resp.json() or []
-    if conn == "password":
-        page = garmin_client.list_activities(start, limit)
-        if start_date:  # este método no filtra por fecha: cortamos aquí
-            page = [a for a in page if (a.get("startTimeLocal") or "")[:10] >= start_date]
-        return page
-    raise SyncError("No hay ninguna conexión con Garmin (guarda tu clave API o conecta tu cuenta).")
+    raise SyncError("No hay ninguna conexión con Garmin: guarda tu clave API personal.")
 
 
 def _download(activity_id):
-    if connection() == "api_key":
-        return garmin_personal_api.download_original(activity_id)
-    data = garmin_client.download_original(activity_id)
-    return data, f"{activity_id}.zip"
+    return garmin_personal_api.download_original(activity_id)
 
 
 def list_all(start_date=None):
