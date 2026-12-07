@@ -169,8 +169,7 @@
     <button class="tab-btn" data-tab="powerCurveTab">Curva de Potencia</button>
     <button class="tab-btn" data-tab="tablesTab">Tablas</button>
     <button class="tab-btn" data-tab="historyTab">📈 Historial</button>
-    <button class="tab-btn tab-plan" data-tab="planTab">🗓️ Plan 7 días</button>
-    <button class="tab-btn tab-plan" data-tab="aiPlanTab">🤖 Plan con IA</button>
+    <button class="tab-btn tab-plan" data-tab="planTab">🗓️ Plan de entrenamiento</button>
   </nav>
 
   <section id="mapTab" class="tab-pane card active">
@@ -213,8 +212,10 @@
 
   <section id="planTab" class="tab-pane card">
     <div class="plan-goal">
-      <h3>Tu carrera objetivo</h3>
-      <p class="muted-inline small">Con esto, tu nivel actual (Potencia Crítica y ritmos de tus sesiones) y tu carga de las últimas semanas, Bretoira propone los entrenamientos de los próximos 7 días.</p>
+      <h3>Tu objetivo</h3>
+      <p class="muted-inline small">Con tu objetivo, tu nivel actual (Potencia Crítica y ritmos de tus sesiones) y tu carga de las últimas semanas,
+        Bretoira te propone los próximos 7 días. Si prefieres un plan de varias semanas, pídeselo a una IA aquí mismo.
+        Cualquiera de los dos se envía a tu calendario de Garmin a través de intervals.icu.</p>
       <div class="goal-form">
         <label>Carrera
           <select id="goalRaceType">
@@ -228,83 +229,10 @@
         </label>
         <label>Distancia (km) <input type="number" id="goalDistance" step="0.1" min="1"></label>
         <label id="goalElevationLabel" class="hidden">Desnivel + (m) <input type="number" id="goalElevation" step="50" min="0"></label>
-        <label>Fecha <input type="date" id="goalDate"></label>
+        <label>Fecha de la carrera <input type="date" id="goalDate"></label>
         <label>Tiempo objetivo <input type="text" id="goalTargetTime" placeholder="h:mm:ss o mm:ss"></label>
-        <label>Días de entreno / semana
-          <select id="planDaysPerWeek">
-            <option value="">Como vengo haciendo</option>
-            <option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option>
-          </select>
-        </label>
         <label>Día de la tirada larga
           <select id="planLongRunDay">
-            <option value="6">Domingo</option><option value="5">Sábado</option><option value="4">Viernes</option>
-            <option value="3">Jueves</option><option value="2">Miércoles</option><option value="1">Martes</option><option value="0">Lunes</option>
-          </select>
-        </label>
-        <button id="goalSaveBtn" class="btn-primary">Proponer mi semana</button>
-      </div>
-    </div>
-
-    <div id="planEmpty" class="muted">Elige tu carrera, la fecha y el tiempo objetivo para ver la propuesta.</div>
-    <div id="planContent" class="hidden">
-      <div class="plan-top">
-        <div id="planBib" class="bib"></div>
-        <div class="plan-overview">
-          <p id="planPhase" class="plan-phase"></p>
-          <p id="planFeasibility"></p>
-          <p id="planState" class="small"></p>
-          <div id="planWeekStats" class="plan-week-stats"></div>
-          <details class="plan-zones">
-            <summary>Tus ritmos y potencias de entrenamiento</summary>
-            <div id="planZones"></div>
-          </details>
-        </div>
-      </div>
-      <p id="planGarminNote" class="small muted-inline"></p>
-      <div id="planDays" class="plan-days"></div>
-      <p id="planDisclaimer" class="small muted-inline"></p>
-      <div class="ai-actions"><button id="planExportBtn" class="btn-secondary">⬇ Exportar esta semana en JSON</button></div>
-    </div>
-  </section>
-
-
-  <section id="aiPlanTab" class="tab-pane card">
-    <div class="plan-goal">
-      <h3>Plan de entrenamiento con IA</h3>
-      <p class="muted-inline small">Bretoira prepara un prompt con tu estado de forma, tu carga, tus últimas 6 semanas de sesiones y tu objetivo.
-        Pégalo en la IA que prefieras (ChatGPT, Claude, Gemini…): te devolverá el plan en un formato JSON que luego importas aquí abajo
-        para verlo con sus tramos, ritmos y potencias, exportarlo o enviar cada día a tu Garmin.</p>
-
-      <h4 class="ai-step">1 · Tu objetivo y tu disponibilidad</h4>
-      <div class="goal-form">
-        <label>Carrera
-          <select id="aiGoalRaceType">
-            <option value="">Elige…</option>
-            <option value="maraton">Maratón</option>
-            <option value="media">Media maratón</option>
-            <option value="10k">10K</option>
-            <option value="rapida">Rápida (menos de 10K)</option>
-            <option value="trail">Trail</option>
-          </select>
-        </label>
-        <label>Distancia (km) <input type="number" id="aiGoalDistance" step="0.1" min="1"></label>
-        <label id="aiGoalElevationLabel" class="hidden">Desnivel + (m) <input type="number" id="aiGoalElevation" step="50" min="0"></label>
-        <label>Fecha de la carrera <input type="date" id="aiGoalDate"></label>
-        <label>Tiempo objetivo <input type="text" id="aiGoalTarget" placeholder="h:mm:ss o mm:ss"></label>
-        <label>Empezar el plan el <input type="date" id="aiPlanStart"></label>
-        <label>Semanas a planificar
-          <select id="aiPlanWeeks">
-            <option value="1">1 semana</option>
-            <option value="2" selected>2 semanas</option>
-            <option value="4">4 semanas</option>
-            <option value="6">6 semanas</option>
-            <option value="8">8 semanas</option>
-            <option value="">Hasta la carrera</option>
-          </select>
-        </label>
-        <label>Día de la tirada larga
-          <select id="aiPlanLongDay">
             <option value="6">Domingo</option><option value="5">Sábado</option><option value="4">Viernes</option>
             <option value="3">Jueves</option><option value="2">Miércoles</option><option value="1">Martes</option><option value="0">Lunes</option>
           </select>
@@ -312,49 +240,140 @@
       </div>
       <fieldset class="weekday-picker">
         <legend>Días que puedes entrenar</legend>
-        <label><input type="checkbox" class="ai-day" value="0"> L</label>
-        <label><input type="checkbox" class="ai-day" value="1"> M</label>
-        <label><input type="checkbox" class="ai-day" value="2"> X</label>
-        <label><input type="checkbox" class="ai-day" value="3"> J</label>
-        <label><input type="checkbox" class="ai-day" value="4"> V</label>
-        <label><input type="checkbox" class="ai-day" value="5"> S</label>
-        <label><input type="checkbox" class="ai-day" value="6"> D</label>
+        <label><input type="checkbox" class="plan-day" value="0"> L</label>
+        <label><input type="checkbox" class="plan-day" value="1"> M</label>
+        <label><input type="checkbox" class="plan-day" value="2"> X</label>
+        <label><input type="checkbox" class="plan-day" value="3"> J</label>
+        <label><input type="checkbox" class="plan-day" value="4"> V</label>
+        <label><input type="checkbox" class="plan-day" value="5"> S</label>
+        <label><input type="checkbox" class="plan-day" value="6"> D</label>
       </fieldset>
-      <label class="ai-notes">Otras indicaciones para la IA (opcional)
-        <textarea id="aiPlanNotes" rows="2" placeholder="Por ejemplo: molestia leve en el gemelo, solo puedo 1 h entre semana, entreno en montaña los sábados, hago fuerza los lunes…"></textarea>
-      </label>
       <div class="ai-actions">
-        <button id="aiPlanPromptBtn" class="btn-primary">🤖 Generar prompt para la IA</button>
-        <span class="small muted-inline">Plan de 1–4 semanas: la IA lo escribe entero sin cortarse. Para más semanas, mejor por bloques.</span>
-      </div>
-
-      <h4 class="ai-step">2 · Importa el plan que te devuelva la IA</h4>
-      <p class="small muted-inline">Pega aquí la respuesta completa de la IA (Bretoira busca el bloque JSON) o elige un archivo <code>.json</code> exportado antes.</p>
-      <textarea id="aiPlanImportText" rows="5" spellcheck="false" placeholder="Pega aquí la respuesta de la IA…"></textarea>
-      <div class="ai-actions">
-        <button id="aiPlanImportBtn" class="btn-primary">⬆ Importar plan</button>
-        <label class="btn-secondary file-btn">📄 Elegir archivo .json <input type="file" id="aiPlanImportFile" accept=".json,application/json" hidden></label>
-        <span id="aiPlanImportStatus" class="small"></span>
+        <button id="goalSaveBtn" class="btn-primary">Guardar y proponer mi semana</button>
       </div>
     </div>
 
-    <div id="aiPlanEmpty" class="muted">Todavía no has importado ningún plan.</div>
-    <div id="aiPlanContent" class="hidden">
-      <div class="ai-plan-head">
-        <div>
-          <h3 id="aiPlanTitle"></h3>
-          <p id="aiPlanMeta" class="small muted-inline"></p>
+    <details class="fit-help icu-box">
+      <summary>📅 Enviar al calendario de Garmin (con intervals.icu) <span class="icu-badge small"></span></summary>
+      <div class="icu-off">
+        <p class="small">Garmin no deja que programas personales escriban en su calendario, pero <b>intervals.icu</b> (gratis) tiene conexión oficial con Garmin.
+          Bretoira pone la sesión en tu calendario de intervals.icu y este la pasa a tu Garmin Connect y, al sincronizar, a tu reloj. Se configura una sola vez:</p>
+        <ol class="small">
+          <li>Crea tu cuenta en <a href="https://intervals.icu" target="_blank" rel="noopener">intervals.icu</a>.</li>
+          <li>En <b>Settings → Connections</b>, conecta <b>Garmin</b> y activa la subida de <b>entrenamientos planificados</b> (planned workouts).</li>
+          <li>En <b>Settings → Developer Settings</b>, copia tu <b>API Key</b> y tu <b>Athlete ID</b> (empieza por «i»), pégalos aquí y pulsa <b>Conectar</b>.</li>
+        </ol>
+        <div class="fit-controls">
+          <input type="password" class="icu-key" placeholder="API Key de intervals.icu" autocomplete="off">
+          <input type="text" class="icu-athlete" placeholder="Athlete ID (p. ej. i12345)" autocomplete="off">
+          <button class="btn-secondary icu-save">Conectar</button>
         </div>
-        <div class="ai-actions">
-          <button id="aiPlanExportBtn" class="btn-secondary">⬇ Exportar JSON</button>
-          <button id="aiPlanDeleteBtn" class="btn-secondary">🗑 Borrar plan</button>
+        <p class="small muted-inline">La clave se guarda cifrada en tu ordenador (carpeta <code>data/</code>) y solo se usa para hablar con intervals.icu.</p>
+      </div>
+      <div class="icu-on hidden">
+        <p class="small">Pulsa <b>📅 Al calendario</b> en una sesión, o envía todas de golpe. Llegan a intervals.icu al momento y a Garmin Connect en unos minutos;
+          en el reloj aparecen en el calendario del día cuando sincroniza. Si reenvías un día, se reemplaza la sesión que había (no se duplica).</p>
+        <ul class="small target-help">
+          <li><b>Automático</b>: frecuencia cardiaca en calentamiento, rodajes, tirada larga y recuperaciones; ritmo en los tramos de calidad (tempo, umbral, series, ritmo de carrera), y potencia en las cuestas. Sirve para cualquier reloj con GPS y pulso.</li>
+          <li><b>Frecuencia cardiaca</b>: todo por pulso, en % de tu FC máxima (intervals.icu la pasa a pulsaciones con la FC máxima de tu perfil).</li>
+          <li><b>Ritmo</b>: todo por min/km. <b>Potencia</b>: todo por vatios (necesita un reloj con potencia de carrera, como el Fenix 7 o posteriores, o un Stryd).</li>
+        </ul>
+        <div class="fit-controls">
+          <label class="small">Objetivo en el reloj
+            <select class="plan-target">
+              <option value="auto">Automático (recomendado)</option>
+              <option value="hr">Frecuencia cardiaca</option>
+              <option value="pace">Ritmo (min/km)</option>
+              <option value="power">Potencia (W)</option>
+            </select>
+          </label>
+          <button class="btn-secondary icu-all">📅 Enviar todas las sesiones de este plan</button>
+          <button class="btn-secondary icu-delete">Desconectar</button>
         </div>
       </div>
-      <p id="aiPlanNotesOut" class="ai-plan-notes"></p>
-      <ul id="aiPlanWarnings" class="ai-plan-warnings hidden"></ul>
-      <div id="aiPlanWeekStats" class="plan-week-stats"></div>
-      <p id="aiPlanGarminNote" class="small muted-inline"></p>
-      <div id="aiPlanDays" class="plan-days"></div>
+      <p class="small icu-status"></p>
+    </details>
+
+    <div class="plan-switch" role="tablist">
+      <button class="plan-switch-btn active" data-view="bretoira" role="tab">🗓️ Propuesta de Bretoira · 7 días</button>
+      <button class="plan-switch-btn" data-view="ai" role="tab">🤖 Plan hecho con IA</button>
+    </div>
+
+    <div id="planViewBretoira" class="plan-view">
+      <div id="planEmpty" class="muted">Elige tu carrera, la fecha y el tiempo objetivo, y pulsa «Guardar y proponer mi semana».</div>
+      <div id="planContent" class="hidden">
+        <div class="plan-top">
+          <div id="planBib" class="bib"></div>
+          <div class="plan-overview">
+            <p id="planPhase" class="plan-phase"></p>
+            <p id="planFeasibility"></p>
+            <p id="planState" class="small"></p>
+            <div id="planWeekStats" class="plan-week-stats"></div>
+            <details class="plan-zones">
+              <summary>Tus ritmos y potencias de entrenamiento</summary>
+              <div id="planZones"></div>
+            </details>
+          </div>
+        </div>
+        <div id="planDays" class="plan-days"></div>
+        <p id="planDisclaimer" class="small muted-inline"></p>
+        <div class="ai-actions"><button id="planExportBtn" class="btn-secondary">⬇ Exportar esta semana en JSON</button></div>
+      </div>
+    </div>
+
+    <div id="planViewAi" class="plan-view hidden">
+      <div class="plan-goal">
+        <h4 class="ai-step">1 · Pide el plan a la IA</h4>
+        <p class="small muted-inline">Bretoira prepara un prompt con tu objetivo y tus días de arriba, tu estado de forma, tu carga y tus últimas 6 semanas de sesiones.
+          Pégalo en la IA que prefieras (ChatGPT, Claude, Gemini…): te devolverá el plan en un JSON que importas en el paso 2.</p>
+        <div class="goal-form">
+          <label>Empezar el plan el <input type="date" id="aiPlanStart"></label>
+          <label>Semanas a planificar
+            <select id="aiPlanWeeks">
+              <option value="1">1 semana</option>
+              <option value="2" selected>2 semanas</option>
+              <option value="4">4 semanas</option>
+              <option value="6">6 semanas</option>
+              <option value="8">8 semanas</option>
+              <option value="">Hasta la carrera</option>
+            </select>
+          </label>
+        </div>
+        <label class="ai-notes">Otras indicaciones para la IA (opcional)
+          <textarea id="aiPlanNotes" rows="2" placeholder="Por ejemplo: molestia leve en el gemelo, solo puedo 1 h entre semana, entreno en montaña los sábados, hago fuerza los lunes…"></textarea>
+        </label>
+        <div class="ai-actions">
+          <button id="aiPlanPromptBtn" class="btn-primary">🤖 Generar prompt para la IA</button>
+          <span class="small muted-inline">Plan de 1–4 semanas: la IA lo escribe entero sin cortarse. Para más semanas, mejor por bloques.</span>
+        </div>
+
+        <h4 class="ai-step">2 · Importa el plan que te devuelva la IA</h4>
+        <p class="small muted-inline">Pega aquí la respuesta completa de la IA (Bretoira busca el bloque JSON) o elige un archivo <code>.json</code> exportado antes.</p>
+        <textarea id="aiPlanImportText" rows="5" spellcheck="false" placeholder="Pega aquí la respuesta de la IA…"></textarea>
+        <div class="ai-actions">
+          <button id="aiPlanImportBtn" class="btn-primary">⬆ Importar plan</button>
+          <label class="btn-secondary file-btn">📄 Elegir archivo .json <input type="file" id="aiPlanImportFile" accept=".json,application/json" hidden></label>
+          <span id="aiPlanImportStatus" class="small"></span>
+        </div>
+      </div>
+
+      <div id="aiPlanEmpty" class="muted">Todavía no has importado ningún plan.</div>
+      <div id="aiPlanContent" class="hidden">
+        <div class="ai-plan-head">
+          <div>
+            <h3 id="aiPlanTitle"></h3>
+            <p id="aiPlanMeta" class="small muted-inline"></p>
+          </div>
+          <div class="ai-actions">
+            <button id="aiPlanExportBtn" class="btn-secondary">⬇ Exportar JSON</button>
+            <button id="aiPlanDeleteBtn" class="btn-secondary">🗑 Borrar plan</button>
+          </div>
+        </div>
+        <p id="aiPlanNotesOut" class="ai-plan-notes"></p>
+        <ul id="aiPlanWarnings" class="ai-plan-warnings hidden"></ul>
+        <div id="aiPlanWeekStats" class="plan-week-stats"></div>
+        <div id="aiPlanDays" class="plan-days"></div>
+      </div>
     </div>
   </section>
 

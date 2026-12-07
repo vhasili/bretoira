@@ -1692,7 +1692,7 @@ function renderHistoryCharts(sessions, pmc) {
 
 /* =====================================================================
    PLAN 7 DÍAS — objetivo de carrera, propuesta semanal, esquema de cada
-   sesión y envío de un día concreto al calendario de Garmin.
+   sesión y envío al calendario de Garmin a través de intervals.icu.
    ===================================================================== */
 const RACE_DEFAULT_KM = { maraton: 42.195, media: 21.0975, "10k": 10, rapida: 5, trail: 21 };
 let planVariants = {};
@@ -1706,13 +1706,16 @@ function savePlanVariants() {
   try { localStorage.setItem("planVariants", JSON.stringify(planVariants)); } catch (e) { /* sin almacenamiento */ }
 }
 
+function planDays() { return $all(".plan-day").filter(cb => cb.checked).map(cb => Number(cb.value)); }
+
 function fillGoalForm(st) {
   $("#goalRaceType").value = st.goal_race_type || "";
   $("#goalDistance").value = st.goal_distance_km || (RACE_DEFAULT_KM[st.goal_race_type] ?? "");
   $("#goalElevation").value = st.goal_elevation_m || "";
   $("#goalDate").value = st.goal_race_date || "";
   $("#goalTargetTime").value = st.goal_target_time || "";
-  $("#planDaysPerWeek").value = st.plan_days_per_week || "";
+  const days = (st.plan_available_days || "1,3,5,6").split(",").filter(Boolean);
+  $all(".plan-day").forEach(cb => { cb.checked = days.includes(cb.value); });
   $("#planLongRunDay").value = st.plan_long_run_day || "6";
   $("#goalElevationLabel").classList.toggle("hidden", st.goal_race_type !== "trail");
 }
@@ -1730,10 +1733,13 @@ $("#goalSaveBtn").addEventListener("click", async () => {
     goal_elevation_m: $("#goalElevation").value || null,
     goal_race_date: $("#goalDate").value || null,
     goal_target_time: $("#goalTargetTime").value.trim() || null,
-    plan_days_per_week: $("#planDaysPerWeek").value || null,
+    plan_available_days: planDays().join(","),
+    plan_days_per_week: String(planDays().length),
     plan_long_run_day: $("#planLongRunDay").value || "6",
   };
   if (!payload.goal_race_type) { showError("Elige el tipo de carrera para proponer la semana."); return; }
+  if (!planDays().length) { showError("Marca al menos un día en el que puedas entrenar."); return; }
+  showPlanView("bretoira");
   await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
   planVariants = {};
   savePlanVariants();
@@ -1794,9 +1800,6 @@ function renderPlan(plan) {
       <td class="num">${z.pace[0] ? `${z.pace[1]}–${z.pace[0]}` : "-"}</td></tr>`).join("")
   }</tbody></table>`;
 
-  $("#planGarminNote").textContent = plan.garmin_upload_available
-    ? "Si te gusta una sesión, mándala a tu calendario de Garmin con su botón: se crea el entrenamiento y aparece ese día en el reloj."
-    : "Para mandar sesiones a tu calendario de Garmin conecta tu cuenta con correo y contraseña (Opción 2, arriba): la clave API personal de Garmin solo permite leer datos.";
   $("#planDisclaimer").textContent = plan.disclaimer || "";
 
   $("#planDays").innerHTML = plan.days.map(d => dayCard(d, plan)).join("");
@@ -1805,7 +1808,7 @@ function renderPlan(plan) {
     savePlanVariants();
     loadPlan();
   }));
-  $("#planDays").querySelectorAll(".day-garmin").forEach(btn => btn.addEventListener("click", () => sendDayToGarmin(btn)));
+  $("#planDays").querySelectorAll(".day-icu").forEach(btn => btn.addEventListener("click", () => sendToIntervals(btn, btn.dataset.date)));
 }
 
 function stepLabel(st) {
@@ -1892,30 +1895,99 @@ function dayCard(d, plan) {
       <p class="day-why small">${escHtml(d.why)}</p>
       <div class="day-actions">
         ${d.can_regenerate ? `<button class="btn-secondary day-other" data-date="${d.date}">↻ Otra propuesta</button>` : ""}
-        <button class="btn-secondary day-garmin" data-date="${d.date}" data-source="${plan.source || "bretoira"}" ${plan.garmin_upload_available ? "" : "disabled title=\"Conecta tu cuenta de Garmin con correo y contraseña\""}>⌚ Enviar a Garmin</button>
+        <button class="btn-secondary day-icu" data-date="${d.date}" data-source="${plan.source || "bretoira"}" ${icuConnected ? "" : "disabled title=\"Conecta intervals.icu (recuadro de arriba)\""}>📅 Al calendario</button>
         <span class="day-status small"></span>
       </div>`}
   </article>`;
 }
 
-async function sendDayToGarmin(btn) {
-  const status = btn.parentElement.querySelector(".day-status");
-  btn.disabled = true;
-  status.textContent = "Enviando a Garmin…";
+// Objetivo de las sesiones en el reloj (automático, pulso, ritmo o potencia): se recuerda
+function planTarget() {
+  try { return localStorage.getItem("planTarget") || "auto"; } catch (e) { return "auto"; }
+}
+$all(".plan-target").forEach(sel => {
+  sel.value = planTarget();
+  sel.addEventListener("change", () => { try { localStorage.setItem("planTarget", sel.value); } catch (e) { /* sin almacenamiento */ } });
+});
+
+// Propuesta de Bretoira (7 días) o plan hecho con IA: dos vistas de la misma pestaña
+let planView = "bretoira";
+function showPlanView(view) {
+  planView = view === "ai" ? "ai" : "bretoira";
+  try { localStorage.setItem("planView", planView); } catch (e) { /* sin almacenamiento */ }
+  $all(".plan-switch-btn").forEach(b => b.classList.toggle("active", b.dataset.view === planView));
+  $("#planViewBretoira").classList.toggle("hidden", planView !== "bretoira");
+  $("#planViewAi").classList.toggle("hidden", planView !== "ai");
+}
+$all(".plan-switch-btn").forEach(b => b.addEventListener("click", () => showPlanView(b.dataset.view)));
+
+// intervals.icu: puente oficial hacia el calendario de Garmin
+let icuConnected = false;
+
+function renderIntervals(st) {
+  icuConnected = !!st.configured;
+  $all(".icu-off").forEach(el => el.classList.toggle("hidden", icuConnected));
+  $all(".icu-on").forEach(el => el.classList.toggle("hidden", !icuConnected));
+  $all(".icu-badge").forEach(el => { el.textContent = icuConnected ? `✅ conectado (${st.athlete_id})` : ""; });
+  $all(".day-icu").forEach(btn => {
+    btn.disabled = !icuConnected;
+    btn.title = icuConnected ? "Crea la sesión ese día en intervals.icu (y de ahí en Garmin)" : "Conecta intervals.icu (recuadro de arriba)";
+  });
+}
+
+async function loadIntervals() {
+  try { renderIntervals(await (await fetch("/api/intervals/status")).json()); } catch (e) { /* sin conexión */ }
+}
+
+$all(".icu-save").forEach(btn => btn.addEventListener("click", () => withBusy(btn, "⏳ Comprobando…", async () => {
+  const box = btn.closest(".icu-box");
+  const status = box.querySelector(".icu-status");
   try {
-    const resp = await fetch("/api/plan/garmin", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ date: btn.dataset.date, variants: planVariants, source: btn.dataset.source }),
+    const resp = await fetch("/api/intervals/key", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key: box.querySelector(".icu-key").value.trim(), athlete_id: box.querySelector(".icu-athlete").value.trim() }),
     });
     const r = await resp.json();
-    if (!resp.ok) throw new Error(r.error || "No se pudo enviar.");
-    status.innerHTML = `✅ Enviada a tu calendario de Garmin. <a href="${r.url}" target="_blank" rel="noopener">Ver en Garmin Connect</a>`;
+    if (!resp.ok) throw new Error(r.error || "No se pudo conectar.");
+    $all(".icu-key, .icu-athlete").forEach(i => { i.value = ""; });
+    renderIntervals(r);
+    status.textContent = "✅ Conectado con intervals.icu.";
   } catch (err) {
     status.textContent = "❌ " + err.message;
-    btn.disabled = false;
   }
+})));
+
+$all(".icu-delete").forEach(btn => btn.addEventListener("click", async () => {
+  if (!confirm("¿Desconectar intervals.icu? Se borra la clave guardada (las sesiones ya enviadas siguen en tu calendario).")) return;
+  renderIntervals(await (await fetch("/api/intervals/key", { method: "DELETE" })).json());
+}));
+
+$all(".icu-all").forEach(btn => btn.addEventListener("click", () => {
+  const which = planView === "ai" ? "del plan hecho con IA" : "de la propuesta de Bretoira";
+  if (confirm(`¿Enviar todas las sesiones ${which} (de hoy en adelante) a tu calendario?`)) sendToIntervals(btn, "all");
+}));
+
+async function sendToIntervals(btn, date) {
+  const status = btn.closest(".day-actions, .icu-box").querySelector(".day-status, .icu-status");
+  btn.disabled = true;
+  status.textContent = "Enviando a intervals.icu…";
+  try {
+    const source = btn.dataset.source || (planView === "ai" ? "imported" : "bretoira");
+    const body = { date, source, target: planTarget() };
+    if (source !== "imported") body.variants = planVariants;
+    const resp = await fetch("/api/plan/intervals", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    const r = await resp.json();
+    if (!resp.ok) throw new Error((r.error || "No se pudo enviar.") + (r.sent && r.sent.length ? ` (se enviaron ${r.sent.length} antes del error)` : ""));
+    const n = r.sent.length;
+    status.innerHTML = `✅ ${n === 1 ? "Sesión enviada" : `${n} sesiones enviadas`} a tu calendario. <a href="${r.url}" target="_blank" rel="noopener">Ver en intervals.icu</a> · llegará a Garmin Connect en unos minutos.`;
+  } catch (err) {
+    status.textContent = "❌ " + err.message;
+  }
+  btn.disabled = false;
 }
+loadIntervals();
 
 /* =====================================================================
    PLAN CON IA — prompt con tu estado + objetivo + disponibilidad, e
@@ -1926,39 +1998,24 @@ function isoDate(d) {
 }
 
 function fillAiPlanForm(st) {
-  $("#aiGoalRaceType").value = st.goal_race_type || "";
-  $("#aiGoalDistance").value = st.goal_distance_km || (RACE_DEFAULT_KM[st.goal_race_type] ?? "");
-  $("#aiGoalElevation").value = st.goal_elevation_m || "";
-  $("#aiGoalDate").value = st.goal_race_date || "";
-  $("#aiGoalTarget").value = st.goal_target_time || "";
-  $("#aiPlanLongDay").value = st.plan_long_run_day || "6";
   if (st.plan_weeks !== undefined && st.plan_weeks !== null) $("#aiPlanWeeks").value = st.plan_weeks;
   $("#aiPlanNotes").value = st.plan_notes || "";
-  const days = (st.plan_available_days || "1,3,5,6").split(",").filter(Boolean);
-  $all(".ai-day").forEach(cb => { cb.checked = days.includes(cb.value); });
   const tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate() + 1);
   $("#aiPlanStart").value = isoDate(tomorrow);
-  $("#aiGoalElevationLabel").classList.toggle("hidden", st.goal_race_type !== "trail");
 }
-
-$("#aiGoalRaceType").addEventListener("change", () => {
-  const t = $("#aiGoalRaceType").value;
-  if (RACE_DEFAULT_KM[t] != null) $("#aiGoalDistance").value = RACE_DEFAULT_KM[t];
-  $("#aiGoalElevationLabel").classList.toggle("hidden", t !== "trail");
-});
 
 $("#aiPlanPromptBtn").addEventListener("click", (e) => withBusy(e.currentTarget, "⏳ Preparando…", async () => {
   const body = {
-    goal_race_type: $("#aiGoalRaceType").value,
-    goal_distance_km: $("#aiGoalDistance").value || null,
-    goal_elevation_m: $("#aiGoalElevation").value || null,
-    goal_race_date: $("#aiGoalDate").value || null,
-    goal_target_time: $("#aiGoalTarget").value.trim() || null,
-    plan_long_run_day: $("#aiPlanLongDay").value,
+    goal_race_type: $("#goalRaceType").value,
+    goal_distance_km: $("#goalDistance").value || null,
+    goal_elevation_m: $("#goalElevation").value || null,
+    goal_race_date: $("#goalDate").value || null,
+    goal_target_time: $("#goalTargetTime").value.trim() || null,
+    plan_long_run_day: $("#planLongRunDay").value,
     plan_weeks: $("#aiPlanWeeks").value,
     plan_notes: $("#aiPlanNotes").value.trim(),
     start: $("#aiPlanStart").value || null,
-    days: $all(".ai-day").filter(cb => cb.checked).map(cb => Number(cb.value)),
+    days: planDays(),
   };
   try {
     const resp = await fetch("/api/ai-prompt/plan", {
@@ -1967,7 +2024,7 @@ $("#aiPlanPromptBtn").addEventListener("click", (e) => withBusy(e.currentTarget,
     const data = await resp.json();
     if (!resp.ok) throw new Error(data.error || "No se pudo generar el prompt.");
     showAiPrompt(data.prompt, "Prompt para que la IA te prepare el plan");
-    fillGoalForm(await (await fetch("/api/settings")).json());  // el objetivo se comparte con «Plan 7 días»
+    loadPlan();  // el objetivo es el mismo para la propuesta de Bretoira
   } catch (err) {
     showError(err.message);
     errorBox.scrollIntoView({ behavior: "smooth" });
@@ -2046,9 +2103,6 @@ function renderAiPlan(plan) {
     ["Días", s.days], ["Días de entreno", s.run_days], ["Km planificados", fmtNum(s.planned_km, 0)],
     ["TSS total", fmtNum(s.planned_tss, 0)], ["Del", s.first], ["Al", s.last],
   ].map(([k, v]) => `<div><span>${k}</span><b>${escHtml(String(v))}</b></div>`).join("");
-  $("#aiPlanGarminNote").textContent = plan.garmin_upload_available
-    ? "Si te gusta una sesión, mándala a tu calendario de Garmin con su botón."
-    : "Para mandar sesiones a tu calendario de Garmin conecta tu cuenta con correo y contraseña (la clave API solo permite leer datos).";
   // tarjetas, con un separador por semana
   let html = "", lastWeek = null;
   plan.days.forEach(d => {
@@ -2062,13 +2116,17 @@ function renderAiPlan(plan) {
     html += dayCard(d, plan);
   });
   $("#aiPlanDays").innerHTML = html;
-  $("#aiPlanDays").querySelectorAll(".day-garmin").forEach(btn => btn.addEventListener("click", () => sendDayToGarmin(btn)));
+  $("#aiPlanDays").querySelectorAll(".day-icu").forEach(btn => btn.addEventListener("click", () => sendToIntervals(btn, btn.dataset.date)));
 }
 
 async function initAiPlan() {
   try {
     fillAiPlanForm(await (await fetch("/api/settings")).json());
-    renderAiPlan(await (await fetch("/api/plan/imported")).json());
+    const imported = await (await fetch("/api/plan/imported")).json();
+    renderAiPlan(imported);
+    let saved = null;
+    try { saved = localStorage.getItem("planView"); } catch (e) { /* sin almacenamiento */ }
+    showPlanView(saved || (imported ? "ai" : "bretoira"));
   } catch (e) { /* se reintenta al abrir la pestaña */ }
 }
 

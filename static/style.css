@@ -574,3 +574,23 @@ footer { text-align: center; color: var(--muted); font-size: 0.82rem; padding: 0
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; scroll-behavior: auto !important; }
 }
+
+/* --- Pasar sesiones al reloj (.FIT por USB) --- */
+.fit-help { margin: .4rem 0 1rem; padding: .6rem .9rem; border: 1px solid var(--border, #d8dde3); border-radius: 10px; }
+.fit-help summary { cursor: pointer; font-weight: 600; }
+.fit-help ol { margin: .4rem 0 .4rem 1.2rem; padding: 0; }
+.fit-help li { margin: .15rem 0; }
+.fit-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; margin-top: .4rem; }
+.fit-controls select { margin-left: .4rem; }
+.icu-box input { min-width: 14rem; }
+.icu-badge { font-weight: 400; margin-left: .4rem; }
+
+/* --- Plan: propuesta de Bretoira / plan con IA --- */
+.plan-switch { display: flex; flex-wrap: wrap; gap: 6px; margin: 1.2rem 0 1rem; padding: 4px; background: var(--surface-2);
+  border: 1px solid var(--border); border-radius: var(--radius); width: fit-content; }
+.plan-switch-btn { border: 0; background: transparent; color: var(--muted); font: 600 0.95rem var(--font-body);
+  padding: 8px 14px; border-radius: var(--radius-sm); cursor: pointer; }
+.plan-switch-btn:hover { color: var(--text); }
+.plan-switch-btn.active { background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+.target-help { margin: .3rem 0 .5rem 1.1rem; padding: 0; }
+.target-help li { margin: .15rem 0; }

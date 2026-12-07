@@ -277,27 +277,3 @@ def list_activities(start=0, limit=100):
             return client.get_activities(start, limit) or []
         except Exception as e:
             raise _friendly(e) from e
-
-
-def upload_and_schedule(workout, date_str):
-    """Crea el entrenamiento en tu cuenta de Garmin Connect y lo agenda en el
-    calendario ese día (después se sincroniza solo al reloj)."""
-    with _lock:
-        client = _client_from_saved_tokens()
-        if client is None:
-            raise GarminError(
-                "Para enviar entrenamientos al calendario hay que conectar la cuenta con correo y "
-                "contraseña (Opción 2): la clave API personal de Garmin solo permite leer datos."
-            )
-        try:
-            created = client.upload_workout(workout)
-            workout_id = (created or {}).get("workoutId")
-            if not workout_id:
-                raise GarminError("Garmin no devolvió el identificador del entrenamiento creado.")
-            client.schedule_workout(workout_id, date_str)
-        except GarminError:
-            raise
-        except Exception as e:
-            raise _friendly(e) from e
-        return {"workout_id": workout_id,
-                "url": f"https://connect.garmin.com/modern/workout/{workout_id}"}

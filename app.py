@@ -47,6 +47,7 @@ import session_tools
 import training_plan
 import ai_prompt
 import plan_exchange
+import intervals_client
 
 try:
     from fitparse import FitFile
@@ -807,7 +808,6 @@ def _load_imported_plan():
     except Exception:
         return None
     plan["imported_at"] = stored.get("imported_at")
-    plan["garmin_upload_available"] = garmin_client.status()["connected"]
     return plan
 
 
@@ -824,7 +824,6 @@ def _plan_variants():
 def get_plan():
     """Propuesta de entrenamiento para los próximos 7 días."""
     plan = training_plan.build_plan(db.list_sessions(), db.get_settings(), _plan_variants())
-    plan["garmin_upload_available"] = garmin_client.status()["connected"]
     plan["api_key_configured"] = garmin_personal_api.is_configured()
     return jsonify(plan)
 
@@ -901,7 +900,7 @@ def export_plan():
     else:
         plan = training_plan.build_plan(db.list_sessions(), db.get_settings(), _plan_variants())
         if plan.get("needs_goal"):
-            return jsonify({"error": "Primero elige tu carrera objetivo en la pestaña Plan 7 días."}), 400
+            return jsonify({"error": "Primero elige tu carrera objetivo en la pestaña Plan de entrenamiento."}), 400
     data = plan_exchange.plan_to_json(plan)
     first = (plan.get("days") or [{}])[0].get("date", "")
     name = f"plan_bretoira_{first}.json"
@@ -909,26 +908,54 @@ def export_plan():
                               headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
-@app.route("/api/plan/garmin", methods=["POST"])
-def plan_to_garmin():
-    """Envía UNA sesión del plan (la del día elegido, con la variante que
-    estás viendo, o la del plan importado) a tu calendario de Garmin Connect."""
+def _plan_for(source, variants):
+    if source == "imported":
+        return _load_imported_plan() or {}
+    return training_plan.build_plan(db.list_sessions(), db.get_settings(), variants)
+
+
+@app.route("/api/intervals/status")
+def intervals_status():
+    return jsonify(intervals_client.status())
+
+
+@app.route("/api/intervals/key", methods=["POST"])
+def intervals_save_key():
     payload = request.get_json(silent=True) or {}
-    day_iso = payload.get("date")
-    variants = {str(k): int(v) for k, v in (payload.get("variants") or {}).items()}
-    if payload.get("source") == "imported":
-        plan = _load_imported_plan() or {}
-    else:
-        plan = training_plan.build_plan(db.list_sessions(), db.get_settings(), variants)
-    day = next((d for d in plan.get("days", []) if d["date"] == day_iso), None)
-    if day is None or not day["steps"]:
-        return jsonify({"error": "Ese día no tiene una sesión para enviar."}), 400
-    workout = training_plan.to_garmin_workout(day, prefer=payload.get("target") or "power")
     try:
-        result = garmin_client.upload_and_schedule(workout, day_iso)
-    except garmin_client.GarminError as e:
+        return jsonify(intervals_client.save(payload.get("key"), payload.get("athlete_id")))
+    except intervals_client.IntervalsError as e:
         return jsonify({"error": str(e)}), 400
-    return jsonify({"status": "ok", "title": day["title"], "date": day_iso, **result})
+
+
+@app.route("/api/intervals/key", methods=["DELETE"])
+def intervals_delete_key():
+    intervals_client.delete()
+    return jsonify(intervals_client.status())
+
+
+@app.route("/api/plan/intervals", methods=["POST"])
+def plan_to_intervals():
+    """Envía una sesión del plan (o todas, con date=all) al calendario de
+    intervals.icu, que la pasa a Garmin Connect si está conectado."""
+    payload = request.get_json(silent=True) or {}
+    variants = {str(k): int(v) for k, v in (payload.get("variants") or {}).items()}
+    plan = _plan_for(payload.get("source"), variants)
+    target = payload.get("target") if payload.get("target") in intervals_client.TARGETS else "auto"
+    days = [d for d in plan.get("days", []) if d.get("steps")]
+    if payload.get("date") != "all":
+        days = [d for d in days if d["date"] == payload.get("date")]
+    today = datetime.date.today().isoformat()
+    days = [d for d in days if d["date"] >= today]  # al pasado no tiene sentido
+    if not days:
+        return jsonify({"error": "No hay sesiones de hoy en adelante para enviar."}), 400
+    sent = []
+    try:
+        for d in days:
+            sent.append({"date": d["date"], "title": d["title"], **intervals_client.send_day(d, target)})
+    except intervals_client.IntervalsError as e:
+        return jsonify({"error": str(e), "sent": sent}), 400
+    return jsonify({"status": "ok", "sent": sent, "url": "https://intervals.icu/calendar"})
 
 
 @app.route("/api/load", methods=["GET"])

@@ -564,7 +564,10 @@ def build_plan(sessions, settings, variants=None, start=None):
     load = prof["load"] or {}
     fatigued = (load.get("acwr") or 0) > 1.3 or (load.get("tsb") or 0) < -25
     detrained = (load.get("acwr") or 1) < 0.8
-    days_per_week = _int(settings.get("plan_days_per_week"), 0) or min(6, max(3, round(prof["sessions_per_week"] or 4)))
+    # días de la semana en que puedes entrenar (0 = lunes … 6 = domingo); sin marcar, todos
+    available = {int(x) for x in str(settings.get("plan_available_days") or "").split(",") if x.strip().isdigit() and int(x) <= 6}
+    days_per_week = (len(available) if available else 0) or _int(settings.get("plan_days_per_week"), 0)         or min(6, max(3, round(prof["sessions_per_week"] or 4)))
+    available = available or set(range(7))
     base_km = prof["weekly_km_avg"] or 25
     target_km = base_km * PHASE_VOLUME[phase]
     state_note = None
@@ -601,14 +604,20 @@ def build_plan(sessions, settings, variants=None, start=None):
     if race_idx is not None:
         layout[race_idx] = "race"
     run_slots = days_per_week - (1 if race_idx is not None else 0)
-    if long_km and race_idx is None:
-        li = next((i for i, d in enumerate(dates) if d.weekday() == long_day), 6)
+    allowed = [i for i, d in enumerate(dates) if d.weekday() in available]
+    if long_km and race_idx is None and allowed:
+        # el día de la larga que elegiste; si no lo marcaste como disponible, el
+        # disponible más cercano (mejor en fin de semana)
+        li = next((i for i in allowed if dates[i].weekday() == long_day), None)
+        if li is None:
+            li = min(allowed, key=lambda i: (min(abs(dates[i].weekday() - long_day), 7 - abs(dates[i].weekday() - long_day)),
+                                             dates[i].weekday() < 5))
         layout[li] = "long"
         run_slots -= 1
     # calidad separada del largo y de la carrera
     def free_far(i_list, min_gap=2):
         used = [i for i, t in enumerate(layout) if t in ("long", "quality", "race")]
-        return [i for i in i_list if layout[i] == "rest" and all(abs(i - u) >= min_gap for u in used)]
+        return [i for i in i_list if layout[i] == "rest" and i in allowed and all(abs(i - u) >= min_gap for u in used)]
     for _ in range(min(n_quality, max(0, run_slots))):
         candidates = free_far(range(7)) or free_far(range(7), 1)
         if race_idx is not None:
@@ -622,7 +631,7 @@ def build_plan(sessions, settings, variants=None, start=None):
     for i in sorted(range(7), key=lambda i: (dates[i].weekday() in (0, 4), i)):
         if run_slots <= 0:
             break
-        if layout[i] == "rest" and (race_idx is None or i != race_idx - 1 or run_slots > 1):
+        if layout[i] == "rest" and i in allowed and (race_idx is None or i != race_idx - 1 or run_slots > 1):
             layout[i] = "easy"
             run_slots -= 1
 
@@ -714,80 +723,4 @@ def build_plan(sessions, settings, variants=None, start=None):
         "zones": zones_table,
         "days": days,
         "disclaimer": "Propuesta orientativa generada a partir de tus datos. Ajústala a cómo te sientes; ante dolor o molestias, descansa.",
-    }
-
-
-# ---------------------------------------------------------------------------
-# Exportar a Garmin (formato de entrenamiento de Garmin Connect)
-# ---------------------------------------------------------------------------
-
-_STEP_TYPES = {"warmup": (1, "warmup"), "cooldown": (2, "cooldown"), "interval": (3, "interval"),
-               "recovery": (4, "recovery"), "run": (3, "interval")}
-
-
-def to_garmin_workout(day, prefer="power"):
-    """Convierte una sesión del plan al JSON de entrenamiento de Garmin
-    Connect (deporte: carrera), con objetivo de potencia (o de ritmo)."""
-    order = [0]
-
-    def nxt():
-        order[0] += 1
-        return order[0]
-
-    def target_of(st):
-        if prefer == "power" and st["power_w"][0]:
-            return ({"workoutTargetTypeId": 2, "workoutTargetTypeKey": "power.zone", "displayOrder": 2},
-                    float(st["power_w"][0]), float(st["power_w"][1]))
-        if st["speed_mps"][0]:
-            return ({"workoutTargetTypeId": 6, "workoutTargetTypeKey": "pace.zone", "displayOrder": 6},
-                    float(st["speed_mps"][0]), float(st["speed_mps"][1]))
-        if st["power_w"][0]:
-            return ({"workoutTargetTypeId": 2, "workoutTargetTypeKey": "power.zone", "displayOrder": 2},
-                    float(st["power_w"][0]), float(st["power_w"][1]))
-        return ({"workoutTargetTypeId": 1, "workoutTargetTypeKey": "no.target", "displayOrder": 1}, None, None)
-
-    def convert(steps):
-        out = []
-        for st in steps:
-            if st["type"] == "repeat":
-                out.append({
-                    "type": "RepeatGroupDTO",
-                    "stepOrder": nxt(),
-                    "stepType": {"stepTypeId": 6, "stepTypeKey": "repeat", "displayOrder": 6},
-                    "numberOfIterations": st["times"],
-                    "smartRepeat": False,
-                    "endCondition": {"conditionTypeId": 7, "conditionTypeKey": "iterations", "displayOrder": 7, "displayable": False},
-                    "endConditionValue": float(st["times"]),
-                    "workoutSteps": convert(st["steps"]),
-                })
-                continue
-            type_id, type_key = _STEP_TYPES.get(st["kind"], (3, "interval"))
-            ttype, v1, v2 = target_of(st)
-            if st.get("distance_m"):
-                cond = {"conditionTypeId": 3, "conditionTypeKey": "distance", "displayOrder": 3, "displayable": True}
-                value = float(st["distance_m"])
-            else:
-                cond = {"conditionTypeId": 2, "conditionTypeKey": "time", "displayOrder": 2, "displayable": True}
-                value = float(st["duration_s"])
-            step = {
-                "type": "ExecutableStepDTO",
-                "stepOrder": nxt(),
-                "stepType": {"stepTypeId": type_id, "stepTypeKey": type_key, "displayOrder": type_id},
-                "endCondition": cond,
-                "endConditionValue": value,
-                "targetType": ttype,
-                "description": (st.get("note") or "")[:500] or None,
-            }
-            if v1 is not None:
-                step["targetValueOne"], step["targetValueTwo"] = v1, v2
-            out.append({k_: v for k_, v in step.items() if v is not None})
-        return out
-
-    sport = {"sportTypeId": 1, "sportTypeKey": "running", "displayOrder": 1}
-    return {
-        "workoutName": f"{day['title']} ({day['date']})"[:80],
-        "description": f"{day['description']} Generado por Bretoira."[:1000],
-        "sportType": sport,
-        "estimatedDurationInSecs": int(day["totals"]["duration_s"] or 0),
-        "workoutSegments": [{"segmentOrder": 1, "sportType": sport, "workoutSteps": convert(day["steps"])}],
     }
