@@ -14,6 +14,7 @@ Corre **en tu ordenador**: tus archivos se analizan en local y no se suben a nin
 
 - **Análisis de cada sesión**: mapa, gráficos (FC, potencia, ritmo, cadencia corregida, altitud, tiempo de contacto, oscilación vertical, zancada, eficiencia aeróbica), zonas de pulso y de potencia, curva de potencia, vueltas y todos los datos del archivo en tablas. Incluye una **explicación en lenguaje claro** de la sesión.
 - **Historial y carga**: TSS, forma (CTL), fatiga (ATL), frescura (TSB), ACWR, rampa, monotonía y strain, volumen semanal, distribución de intensidad (80/20), Potencia Crítica y su evolución, curva de potencia actual, HRV, desacople aeróbico y deriva del tiempo de contacto.
+- **Sesiones en cinta**: se reconocen o las marcas tú, y dejan de mezclarse con lo que corres fuera.
 - **Plan de entrenamiento**: según tu carrera objetivo (maratón, media, 10K, rápida o trail), la fecha, el tiempo que buscas, tus días disponibles y tu estado actual. Bretoira te propone los próximos 7 días, o le pides a una IA un plan de varias semanas y lo importas. Cada sesión viene en tramos con duración, ritmo y potencia, y se envía al **calendario de Garmin a través de intervals.icu**, desde donde llega a tu reloj.
 - **En el móvil**: app para Android que guarda tus sesiones y funciona sin el ordenador y sin internet. También desde el navegador (Android y iPhone), en el wifi de casa o con Tailscale.
 - **Otras marcas**: Apple Watch, Polar, Suunto, COROS, Amazfit, Huawei y Wahoo, a través de intervals.icu.
@@ -143,6 +144,29 @@ En la pestaña **📈 Historial**:
 
 **TSS**: 100 = una hora a tu umbral. Se calcula por potencia (IF = potencia normalizada / FTP) o, si no hay, por pulso.
 
+### Sesiones en cinta
+
+Lo que mide un reloj en cinta no se puede comparar sin más con una salida real. Si el reloj grabó la sesión como cinta, Bretoira lo sabe; si la grabó como carrera normal, marca **«Esta sesión fue en cinta»** al abrirla, o la casilla **Cinta** de su fila en el historial. Para deshacerlo, desmárcala: los datos del reloj no se borran nunca. Puedes apuntar también la distancia y la inclinación que marcó la cinta.
+
+| | En una sesión en cinta |
+|---|---|
+| Tiempo, pulso, HRV | Cuentan igual |
+| Carga (TSS) | Cuenta, calculada por pulso |
+| Distancia, ritmo, parciales y zancada | Se corrigen con la distancia de la cinta, si la apuntas |
+| Desnivel y mapa | No se usan |
+| Potencia, Potencia Crítica, eficiencia, técnica | Se ven en la sesión, pero no entran en tendencias, curva de potencia ni récords |
+| Ritmos del plan | Salen solo de lo que corres fuera |
+| Comparación con sesiones parecidas | Cinta con cinta, calle con calle |
+
+En qué se basa (estudios consultados en PubMed):
+
+- A ritmos submáximos, el consumo de oxígeno es parecido en cinta y fuera; la FC tiende a ser algo más baja en cinta a ritmos lentos y algo más alta a ritmos rápidos, y el rendimiento suele ser peor en cinta. [Miller y otros, 2019](https://doi.org/10.1007/s40279-019-01087-9), metaanálisis de 34 estudios.
+- Entre 10,5 y 18 km/h, una cinta al 1 % iguala el coste de correr fuera en llano; por debajo de unos 12 km/h da igual el 0 % que el 1 %. [Jones y Doust, 1996](https://doi.org/10.1080/02640419608727717), solo 9 corredores.
+- La técnica es comparable en general, con menos desplazamiento vertical y unos 5 ms más de contacto en cinta, con mucha variación. [Van Hooren y otros, 2020](https://doi.org/10.1007/s40279-019-01237-z), metaanálisis de 33 estudios.
+- La potencia de carrera de Garmin coincide poco con los modelos teóricos, dentro y fuera. [Cerezuela-Espejo y otros, 2020](https://doi.org/10.1016/j.physbeh.2020.112972).
+
+Por eso Bretoira no inventa un factor para convertir la potencia o la técnica. El «ritmo equivalente fuera» es un margen orientativo, calculado con la ecuación de carrera del ACSM, y no entra en ninguna estadística.
+
 ### Plan de entrenamiento
 
 Todo está en la pestaña **🗓️ Plan de entrenamiento**.
@@ -231,6 +255,7 @@ bretoira/
 ├── app.py                 ← servidor local (Flask) y lectura de archivos .fit
 ├── analysis.py            ← métricas: potencia, CP, zonas, TSS, carga y fatiga
 ├── session_tools.py       ← sesiones guardadas: explicación y JSON para IA
+├── treadmill.py           ← sesiones en cinta: marca y ajustes
 ├── training_plan.py       ← plan de 7 días y exportación a Garmin
 ├── ai_prompt.py           ← prompts anonimizados para IA
 ├── users.py               ← varios usuarios independientes

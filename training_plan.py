@@ -42,6 +42,7 @@ import statistics
 from datetime import date, datetime, timedelta
 
 import analysis
+import treadmill
 
 RACE_TYPES = {
     "maraton": {"label": "Maratón", "distance_km": 42.195},
@@ -137,7 +138,7 @@ def athlete_profile(sessions, settings, window_days=42):
 
     # relación velocidad / potencia (m/s por vatio)
     ratios = []
-    for s in running[-30:]:
+    for s in treadmill.outdoor_only(running)[-30:]:  # el ritmo en cinta no es el de fuera
         if s.get("avg_power") and s.get("distance_m") and s.get("duration_s"):
             v = s["distance_m"] / s["duration_s"]
             if 1.5 < v < 7:

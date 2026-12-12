@@ -29,6 +29,7 @@ import json
 from datetime import datetime, timezone
 import sqlite3
 
+import treadmill
 import users
 
 
@@ -63,6 +64,10 @@ def _ensure_columns(conn):
         "tss_method": "TEXT",
         "decoupling_pct": "REAL",
         "hr_zone_seconds": "TEXT",
+        "sub_sport": "TEXT",
+        "treadmill": "INTEGER",  # 1 / 0 = lo marcaste tú; NULL = lo que diga el reloj
+        "treadmill_distance_m": "REAL",
+        "treadmill_incline_pct": "REAL",
     }
     for name, coltype in new_columns.items():
         if name not in existing:
@@ -123,6 +128,7 @@ SESSION_FIELDS = [
     "stance_time_drift_ms", "stance_time_first_avg", "stance_time_last_avg",
     "device_max_hr", "device_rest_hr", "device_threshold_hr", "device_ftp",
     "intensity_factor", "tss_method", "decoupling_pct", "hr_zone_seconds",
+    *treadmill.MARK_FIELDS,
 ]
 
 JSON_FIELDS = {"hr_zone_seconds"}
@@ -162,6 +168,7 @@ def _start(value):
 def is_same_activity(a: dict, b: dict) -> bool:
     """¿Son la misma actividad aunque tengan otro archivo / número de Garmin?
     (p. ej. la misma carrera sincronizada en dos cuentas de Garmin)."""
+    a, b = treadmill.raw(a), treadmill.raw(b)  # con la distancia del reloj, no la corregida
     sa, sb = _start(a.get("activity_date")), _start(b.get("activity_date"))
     if sa is None or sb is None or abs((sa - sb).total_seconds()) > SAME_START_SECONDS:
         return False
@@ -183,6 +190,7 @@ def find_similar_session(summary: dict):
 def save_session(summary: dict) -> int:
     """Guarda la sesión. Si ya estaba (mismo archivo y fecha, o la misma
     actividad con otro número de Garmin) no la duplica: devuelve el id existente."""
+    summary = treadmill.raw(summary)  # se guarda siempre lo que midió el reloj
     existing = find_session(summary.get("source_file"), summary.get("activity_date"))
     if existing is None:
         existing = find_similar_session(summary)
@@ -206,6 +214,7 @@ def save_session(summary: dict) -> int:
 
 
 def list_sessions():
+    """Sesiones por fecha, con los ajustes de cinta ya aplicados (treadmill.py)."""
     conn = _connect()
     rows = conn.execute(
         "SELECT * FROM sessions ORDER BY COALESCE(activity_date, created_at) ASC"
@@ -223,7 +232,7 @@ def list_sessions():
                 d[field] = json.loads(d[field]) if d.get(field) else None
             except ValueError:
                 d[field] = None
-        result.append(d)
+        result.append(treadmill.apply(d))
     return result
 
 

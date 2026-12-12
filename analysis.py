@@ -26,6 +26,8 @@ import json
 import math
 from datetime import datetime, timedelta, timezone
 
+import treadmill
+
 RUNNING_SPORTS = {"running", "walking", "hiking", "trail_running", "track_running"}
 
 POWER_CURVE_DURATIONS = [1, 5, 10, 30, 60, 120, 300, 600, 1200, 1800, 3600, 5400]
@@ -63,6 +65,16 @@ def detect_sport(messages):
         if sport:
             return str(sport)
     return "desconocido"
+
+
+def detect_sub_sport(messages):
+    """Subdeporte del reloj (treadmill, trail, generic…); '' si no lo trae."""
+    for mtype in ("session", "sport"):
+        for m in _find_messages(messages, mtype):
+            value = _field(m, "sub_sport")
+            if value is not None:
+                return str(value)
+    return ""
 
 
 def enrich_record_series(record_series, sport):
@@ -247,6 +259,8 @@ def compute_critical_power_history(sessions_sorted_by_date, window_days=DEFAULT_
     """Curva de potencia actual (mejor potencia por duración en los últimos
     'window_days' días hasta la última sesión guardada) + su evolución: para
     cada sesión, la CP calculada con la ventana de días que termina en ella."""
+    all_sessions = sessions_sorted_by_date
+    sessions_sorted_by_date = treadmill.outdoor_only(all_sessions)  # la potencia en cinta no es comparable
     evolution = []
     for s in sessions_sorted_by_date:
         end = _parse_date(s.get("activity_date"))
@@ -260,7 +274,7 @@ def compute_critical_power_history(sessions_sorted_by_date, window_days=DEFAULT_
             })
 
     last_date = None
-    for s in sessions_sorted_by_date:
+    for s in all_sessions:
         d = _parse_date(s.get("activity_date"))
         if d is not None and (last_date is None or d > last_date):
             last_date = d
@@ -293,16 +307,19 @@ def _parse_date(value):
 
 
 def compute_historical_power_curve(sessions, current_curve, activity_date,
-                                   window_days=DEFAULT_POWER_WINDOW_DAYS):
+                                   window_days=DEFAULT_POWER_WINDOW_DAYS, on_treadmill=False):
     """Curva de potencia de referencia para incluir en el análisis (y en el
     JSON exportado) de UNA actividad: la mejor potencia por duración entre las
     sesiones guardadas de los 'window_days' días previos a esa actividad, más
     la propia actividad. Es tu nivel actual (adaptación reciente), no tus
     mejores marcas de siempre. Para cada duración indica cuánto representa la
-    marca de esta sesión respecto de esa referencia y si la supera."""
+    marca de esta sesión respecto de esa referencia y si la supera.
+
+    Las sesiones en cinta no cuentan: ni como referencia ni, si lo es esta
+    ('on_treadmill'), como nueva marca."""
     limit = _parse_date(activity_date)
     previous = []
-    for s in _sessions_in_window(sessions, limit, window_days):
+    for s in _sessions_in_window(treadmill.outdoor_only(sessions), limit, window_days):
         d = _parse_date(s.get("activity_date"))
         # la propia actividad (si ya estaba guardada) no cuenta como "anterior"
         if limit is not None and d is not None and abs((d - limit).total_seconds()) < 60:
@@ -310,7 +327,7 @@ def compute_historical_power_curve(sessions, current_curve, activity_date,
         previous.append(s)
 
     previous_best = merge_power_curves([s.get("power_curve") for s in previous])
-    best_curve = merge_power_curves([previous_best, current_curve or []])
+    best_curve = previous_best if on_treadmill else merge_power_curves([previous_best, current_curve or []])
     previous_by_d = {p["duration_s"]: p["watts"] for p in previous_best}
 
     comparison = []
@@ -322,14 +339,14 @@ def compute_historical_power_curve(sessions, current_curve, activity_date,
             "session_watts": p["watts"],
             "previous_best_watts": prev,
             "pct_of_previous_best": round(p["watts"] / prev * 100, 1) if prev else None,
-            "is_new_record": prev is None or p["watts"] > prev,
+            "is_new_record": not on_treadmill and (prev is None or p["watts"] > prev),
         })
 
     return {
         "method": f"mejor potencia por duración en los últimos {window_days} días (ventana móvil)",
         "window_days": window_days,
         "up_to_date": activity_date,
-        "sessions_used": len(previous) + 1,
+        "sessions_used": len(previous) + (0 if on_treadmill else 1),
         "best_curve": best_curve,
         "critical_power": fit_critical_power(best_curve),
         "session_vs_best": comparison,
@@ -568,6 +585,7 @@ def build_session_summary(messages, record_series, source_file, sport, power_cur
         "source_file": source_file,
         "activity_date": timestamp,
         "sport": sport,
+        "sub_sport": detect_sub_sport(messages),
         "duration_s": duration_s,
         "distance_m": distance_m,
         "avg_hr": avg_hr,
@@ -679,6 +697,8 @@ def compute_load(summary, settings):
           IF = (FC media - FC reposo) / (FC umbral - FC reposo)
     - Si tampoco hay FC de umbral: TRIMP de Banister con FC máx./reposo,
       escalado para que 100 ~ 1 h a umbral.
+    En cinta se empieza por el pulso: la potencia que estima el reloj ahí no
+    es comparable con tu FTP, y solo se usa si no hay datos de pulso.
     """
     empty = {"tss": None, "intensity_factor": None, "tss_method": None}
     duration_s = summary.get("duration_s")
@@ -688,11 +708,14 @@ def compute_load(summary, settings):
     th = athlete_thresholds_for(summary, settings)
 
     np_ = summary.get("normalized_power")
+    by_power = empty
     if th["ftp"] and np_:
         intensity = np_ / th["ftp"]
-        return {"tss": round(hours * intensity ** 2 * 100, 1),
-                "intensity_factor": round(intensity, 3),
-                "tss_method": f"potencia (FTP {th['ftp']:.0f} W, {th['ftp_source']})"}
+        by_power = {"tss": round(hours * intensity ** 2 * 100, 1),
+                    "intensity_factor": round(intensity, 3),
+                    "tss_method": f"potencia (FTP {th['ftp']:.0f} W, {th['ftp_source']})"}
+        if not treadmill.is_treadmill(summary):
+            return by_power
 
     avg_hr, rest_hr, lthr = summary.get("avg_hr"), th["rest_hr"], th["threshold_hr"]
     if avg_hr and rest_hr and lthr and lthr > rest_hr:
@@ -707,7 +730,7 @@ def compute_load(summary, settings):
         trimp = duration_s / 60.0 * hr_ratio * 0.64 * math.exp(1.92 * hr_ratio)
         return {"tss": round(trimp * 1.2, 1), "intensity_factor": None,
                 "tss_method": "pulso (TRIMP con FC máx./reposo)"}
-    return empty
+    return by_power
 
 
 def estimate_tss(summary, settings):
@@ -872,9 +895,11 @@ def compute_weekly_summary(sessions):
             continue
         monday = day - timedelta(days=day.weekday())
         w = weeks.setdefault(monday, {"week": monday.isoformat(), "sessions": 0, "km": 0.0, "hours": 0.0,
-                                      "tss": 0.0, "low_min": 0.0, "mid_min": 0.0, "high_min": 0.0})
+                                      "tss": 0.0, "treadmill_km": 0.0, "low_min": 0.0, "mid_min": 0.0, "high_min": 0.0})
         w["sessions"] += 1
         w["km"] += (s.get("distance_m") or 0) / 1000
+        if treadmill.is_treadmill(s):
+            w["treadmill_km"] += (s.get("distance_m") or 0) / 1000
         w["hours"] += (s.get("duration_s") or 0) / 3600
         w["tss"] += s.get("tss_estimate") or 0
         zones = s.get("hr_zone_seconds")

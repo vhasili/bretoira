@@ -38,8 +38,8 @@ import sys
 import zipfile
 from pathlib import Path
 
-VERSION_CODE = 1  # súbelo en cada versión nueva
-VERSION_NAME = "1.0"
+VERSION_CODE = 2  # súbelo en cada versión nueva
+VERSION_NAME = "1.1"
 PLATFORM = "android-35"
 BUILD_TOOLS = "35.0.1"
 MIN_SDK, TARGET_SDK = 26, 34

@@ -37,6 +37,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import analysis
+import treadmill
 import users
 
 BASE_DIR = Path(__file__).parent
@@ -124,7 +125,8 @@ def load_full_result(session, parse_upload, download=None):
     if json_path is not None and json_path.exists():
         with open(json_path, encoding="utf-8") as f:
             result = json.load(f)
-        result.setdefault("session_summary", {k: v for k, v in session.items() if k != "id"})
+        result.setdefault("session_summary", {k: v for k, v in treadmill.raw(session).items()
+                                              if k not in ("id", "is_treadmill")})
         result.setdefault("power_curve", session.get("power_curve") or [])
         return result, f"JSON exportado ({json_path.name})"
 
@@ -234,11 +236,14 @@ def _record_seconds(records):
 
 def extract_laps(result):
     running = _is_running(result)
+    summary = result.get("session_summary") or {}
+    on_treadmill, factor = treadmill.is_treadmill(summary), treadmill.distance_factor(summary)
+    scaled = lambda v: v * factor if v is not None else None  # distancia corregida con la de la cinta
     laps = []
     for i, m in enumerate(_messages(result, "lap"), 1):
-        dist = _num(_field(m, "total_distance"))
+        dist = scaled(_num(_field(m, "total_distance")))
         secs = _num(_field(m, "total_timer_time"))
-        speed = _num(_field(m, "enhanced_avg_speed")) or _num(_field(m, "avg_speed"))
+        speed = scaled(_num(_field(m, "enhanced_avg_speed")) or _num(_field(m, "avg_speed")))
         cad = _num(_field(m, "avg_running_cadence")) or _num(_field(m, "avg_cadence"))
         laps.append({
             "lap": i,
@@ -252,8 +257,8 @@ def extract_laps(result):
             "avg_cadence_spm": (cad * 2 if running and cad else cad),
             "avg_gct_ms": _r(_field(m, "avg_stance_time")),
             "avg_vertical_oscillation_mm": _r(_field(m, "avg_vertical_oscillation")),
-            "avg_step_length_mm": _r(_field(m, "avg_step_length")),
-            "ascent_m": _num(_field(m, "total_ascent")),
+            "avg_step_length_mm": _r(scaled(_num(_field(m, "avg_step_length")))),
+            "ascent_m": None if on_treadmill else _num(_field(m, "total_ascent")),
             "intensity": _field(m, "intensity"),
             "trigger": _field(m, "lap_trigger"),
         })
@@ -263,6 +268,7 @@ def extract_laps(result):
 def km_splits(result):
     records = result.get("record_series") or []
     secs = _record_seconds(records)
+    on_treadmill = treadmill.is_treadmill(result.get("session_summary") or {})
     splits, cur, next_km = [], [], 1000.0
     last_t, last_alt = 0.0, None
 
@@ -283,7 +289,7 @@ def km_splits(result):
             "avg_hr": round(sum(hr) / len(hr)) if hr else None,
             "avg_power_w": round(sum(pw) / len(pw)) if pw else None,
             "avg_cadence_spm": round(sum(cad) / len(cad)) if cad else None,
-            "elevation_change_m": round(alts[-1] - (last_alt if last_alt is not None else alts[0]), 1) if alts else None,
+            "elevation_change_m": round(alts[-1] - (last_alt if last_alt is not None else alts[0]), 1) if alts and not on_treadmill else None,
         })
         last_t = t_end
         if alts:
@@ -360,7 +366,9 @@ def decoupling(result):
 
 
 def similar_sessions(session, sessions, days=60):
-    """Sesiones previas parecidas (mismo deporte, distancia ±25 %)."""
+    """Sesiones previas parecidas (mismo deporte, distancia ±25 %; las de cinta
+    solo con las de cinta)."""
+    mine = treadmill.is_treadmill(session)
     me = analysis._parse_date(session.get("activity_date"))
     dist = session.get("distance_m") or 0
     out = []
@@ -368,7 +376,7 @@ def similar_sessions(session, sessions, days=60):
         d = analysis._parse_date(s.get("activity_date"))
         if me is None or d is None or d >= me or (me - d).days > days:
             continue
-        if s.get("sport") != session.get("sport") or not s.get("distance_m") or not dist:
+        if treadmill.is_treadmill(s) != mine or s.get("sport") != session.get("sport") or not s.get("distance_m") or not dist:
             continue
         if abs(s["distance_m"] - dist) / dist <= 0.25:
             out.append(s)
@@ -404,6 +412,7 @@ def _context(session, sessions, days=CONTEXT_DAYS):
         "previous_sessions": [{
             "date": (s.get("activity_date") or "")[:16],
             "sport": s.get("sport"),
+            "treadmill": treadmill.is_treadmill(s),
             "distance_km": _r((s.get("distance_m") or 0) / 1000, 2),
             "duration_min": _r((s.get("duration_s") or 0) / 60, 0),
             "pace_min_km": _pace_from(s.get("distance_m"), s.get("duration_s")),
@@ -438,6 +447,43 @@ COACH_NOTES = (
 )
 
 
+TREADMILL_NOTE = (
+    "Sesión en cinta (interior): el pulso y la duración son válidos; la potencia, el ritmo, la eficiencia y la "
+    "biomecánica que estima el reloj en cinta no son comparables con los de correr fuera, no hay desnivel real y la "
+    "carga se calcula por pulso. La distancia es la que marcó la cinta si se indica; si no, la estima el reloj."
+)
+
+
+def treadmill_info(s):
+    if not treadmill.is_treadmill(s):
+        return None
+    return {"note": TREADMILL_NOTE, "distance_source": "cinta" if s.get("treadmill_distance_m") else "reloj",
+            "incline_pct": s.get("treadmill_incline_pct")}
+
+
+def treadmill_lines(s):
+    """Explicación de lo que se ajusta en una sesión en cinta."""
+    out = ["Es una sesión en cinta: el pulso, el tiempo y la carga cuentan como siempre, pero su potencia, eficiencia, "
+           "técnica y ritmo no entran en tus tendencias, en tu curva de potencia ni en los ritmos del plan, porque el "
+           "reloj no los mide igual que fuera."]
+    watch = treadmill.raw(s).get("distance_m")
+    if s.get("treadmill_distance_m") and watch:
+        out.append(f"Distancia y ritmo corregidos con lo que marcó la cinta: {s['distance_m'] / 1000:.2f} km "
+                   f"(el reloj midió {watch / 1000:.2f} km).")
+    elif not s.get("treadmill_distance_m"):
+        out.append("La distancia es la que estimó el reloj sin GPS útil; si apuntas la que marcó la cinta, se corrigen "
+                   "también el ritmo y los parciales.")
+    if s.get("distance_m") and s.get("duration_s"):
+        speeds = treadmill.outdoor_speed_range(s["distance_m"] / s["duration_s"], s.get("treadmill_incline_pct"))
+        if speeds:
+            incline = s.get("treadmill_incline_pct")
+            at = f"al {incline:g} %".replace(".", ",") if incline is not None else "suponiendo la cinta al 0 %"
+            out.append(f"Ritmo equivalente fuera, en llano ({at}): entre {_pace(speeds[1])} y {_pace(speeds[0])} min/km. "
+                       "Es una estimación orientativa: los estudios no coinciden en si la cinta equivale a correr fuera "
+                       "al 0 % o al 1 %.")
+    return out
+
+
 def build_coach_json(result, session, sessions, settings):
     s = result.get("session_summary") or {}
     hist = result.get("historical_power_curve") or {}
@@ -447,6 +493,7 @@ def build_coach_json(result, session, sessions, settings):
         "session": {
             "date_local": s.get("activity_date"),
             "sport": s.get("sport") or result.get("sport"),
+            "treadmill": treadmill_info(s),
             "distance_km": _r((s.get("distance_m") or 0) / 1000, 2),
             "duration": _fmt_duration(s.get("duration_s")),
             "duration_s": _r(s.get("duration_s"), 0),
@@ -516,6 +563,9 @@ def explain_session(result, session, sessions, settings):
     dist_km = (s.get("distance_m") or 0) / 1000
     pace = _pace_from(s.get("distance_m"), s.get("duration_s"))
     line = f"Hiciste {dist_km:.2f} km en {_fmt_duration(s.get('duration_s'))}"
+    on_treadmill = treadmill.is_treadmill(s)
+    if on_treadmill:
+        line += " en cinta"
     if pace and _is_running(result):
         line += f", a un ritmo medio de {pace} min/km"
     if s.get("avg_hr"):
@@ -525,6 +575,9 @@ def explain_session(result, session, sessions, settings):
         if s.get("normalized_power"):
             line += f" (normalizada {s['normalized_power']:.0f} W)"
     out.append(line + ".")
+
+    if on_treadmill:
+        out.extend(treadmill_lines(s))
 
     # --- carga de la sesión ---
     if s.get("tss_estimate") is not None:
@@ -546,7 +599,7 @@ def explain_session(result, session, sessions, settings):
 
     # --- intensidad ---
     intensity = None
-    if cp and s.get("normalized_power"):
+    if cp and s.get("normalized_power") and not on_treadmill:
         intensity = s["normalized_power"] / cp
         if intensity < 0.75:
             kind = "suave (recuperación / rodaje muy tranquilo)"
@@ -617,7 +670,7 @@ def explain_session(result, session, sessions, settings):
             de = (s["aerobic_efficiency_avg"] - ae_prev) / ae_prev * 100
             bits.append(f"eficiencia aeróbica {de:+.0f} %")
         if bits:
-            out.append(f"Comparado con tus {len(sims)} sesiones parecidas de los últimos 60 días (distancia similar): " + ", ".join(bits) + ".")
+            out.append(f"Comparado con tus {len(sims)} sesiones parecidas{' en cinta' if on_treadmill else ''} de los últimos 60 días (distancia similar): " + ", ".join(bits) + ".")
 
     # --- récords en la ventana actual ---
     recs = [p for p in hist.get("session_vs_best") or []
@@ -636,7 +689,7 @@ def explain_session(result, session, sessions, settings):
         else:
             out.append(f"Cadencia media de {cad:.0f} pasos/min.")
 
-    if not cp:
+    if not cp and not on_treadmill:
         out.append("Para valorar la intensidad por potencia hace falta más historial previo a esta sesión "
                    "(al menos 2 sesiones en las semanas anteriores, con esfuerzos de 2 a 20 minutos).")
     return out

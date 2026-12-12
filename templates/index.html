@@ -180,6 +180,16 @@
       <ul id="explanationList"></ul>
       <p id="loadedFrom" class="small muted-inline"></p>
     </div>
+    <div id="treadmillBox" class="treadmill-box hidden">
+      <label class="treadmill-check"><input type="checkbox" id="treadmillCheck"> <strong>Esta sesión fue en cinta</strong></label>
+      <span id="treadmillHint" class="small muted-inline"></span>
+      <form id="treadmillForm" class="treadmill-form hidden">
+        <label>Distancia que marcó la cinta (km) <input type="text" inputmode="decimal" id="treadmillKm" placeholder="opcional"></label>
+        <label>Inclinación media (%) <input type="text" inputmode="decimal" id="treadmillIncline" placeholder="opcional"></label>
+        <button type="submit" class="btn-secondary">Guardar datos de la cinta</button>
+      </form>
+      <span id="treadmillStatus" class="save-status" role="status"></span>
+    </div>
     <div id="summaryGrid" class="summary-grid"></div>
     <div id="downloadButtons" class="download-row">
       <button id="saveSessionBtn" class="btn-primary">💾 Guardar en mi historial</button>
@@ -555,6 +565,7 @@
         <button id="selectAllSessionsBtn" class="btn-secondary">Marcar todas / ninguna</button>
         <button id="aiPromptSelectedBtn" class="btn-primary" disabled>🤖 Prompt con las marcadas (0)</button>
       </div>
+      <p id="treadmillHistoryNote" class="small muted-inline hidden"></p>
       <div id="historyTableWrap"></div>
     </div>
 

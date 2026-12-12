@@ -643,10 +643,20 @@ footer { text-align: center; color: var(--muted); font-size: 0.82rem; padding: 0
 .viewer #historyTableWrap .delete-session-btn, .viewer .pc-only { display: none !important; }
 .login-fields { display: grid; gap: 8px; }
 .login .app-link { text-align: center; }
-.viewer .history-settings, .viewer #historyTableWrap th:first-child, .viewer #historyTableWrap td:first-child { display: none; }
+.viewer .treadmill-box, .viewer .treadmill-col, .viewer .history-settings, .viewer #historyTableWrap th:first-child, .viewer #historyTableWrap td:first-child { display: none; }
 /* en la app, la lista de sesiones va lo primero */
 .viewer #historyContent:not(.hidden) { display: flex; flex-direction: column; }
 .viewer #historyContent > * { min-width: 0; }
 .viewer #historyTitle { order: -2; margin-top: 0; }
 .viewer #historyTableWrap { order: -1; max-height: 55vh; overflow: auto; margin-bottom: 18px; flex: none; }
 main > .error { margin-bottom: 14px; }
+
+/* ---------------- Cinta de correr ---------------- */
+.treadmill-box { margin-bottom: 14px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.treadmill-check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; margin-right: 10px; }
+.treadmill-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin: 10px 0 4px; }
+.treadmill-form.hidden { display: none; }
+.treadmill-form label { display: flex; flex-direction: column; gap: 4px; font-size: 0.88rem; }
+.treadmill-form input { width: 14ch; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: inherit; font: inherit; }
+.treadmill-col { text-align: center; }
+.treadmill-badge { font-size: 0.72rem; padding: 1px 6px; border: 1px solid var(--warn); border-radius: 999px; white-space: nowrap; }

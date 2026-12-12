@@ -49,6 +49,7 @@ import ai_prompt
 import plan_exchange
 import intervals_client
 import mobile
+import treadmill
 import users
 import watches
 
@@ -82,7 +83,7 @@ REMOTE_ENDPOINTS = {
     "garmin_sync_status", "garmin_sync_now", "garmin_missing", "garmin_import_selected", "garmin_recent",
     "get_settings", "post_settings", "get_sessions", "post_session",
     "saved_session_analysis", "saved_session_coach_json", "saved_session_ai_prompt",
-    "selected_sessions_ai_prompt", "general_ai_prompt", "delete_duplicate_sessions", "delete_session",
+    "selected_sessions_ai_prompt", "general_ai_prompt", "delete_duplicate_sessions", "delete_session", "mark_treadmill",
     "get_pmc", "get_plan", "plan_ai_prompt", "import_plan", "get_imported_plan", "delete_imported_plan",
     "export_plan", "intervals_status", "plan_to_intervals", "get_load", "start_load_recompute",
     "load_recompute_status", "get_critical_power", "get_hrv_trend",
@@ -412,6 +413,12 @@ def parse_fit(file_stream, filename):
     session_summary = analysis.build_session_summary(
         messages_out, record_series, filename, sport, power_curve, np_value, hrv_rmssd
     )
+    saved_sessions = db.list_sessions()
+    # si la habías marcado como cinta (o corregido su distancia), se respeta
+    saved = next((s for s in saved_sessions if _same_activity_start(s, session_summary)), {})
+    session_summary.update({k: saved.get(k) for k in treadmill.MARK_FIELDS if k != "sub_sport"})
+    treadmill.apply(session_summary)
+    treadmill.scale_records(record_series, treadmill.distance_factor(session_summary))
     # Carga (TSS) e intensidad (IF): con tus umbrales o, si no los cargaste,
     # con los que guarda el reloj en el propio archivo.
     load = analysis.compute_load(session_summary, settings)
@@ -431,10 +438,9 @@ def parse_fit(file_stream, filename):
     )
     session_summary["hr_zone_seconds"] = [z["seconds"] for z in hr_zones] if hr_zones else None
 
-    saved_sessions = db.list_sessions()
     historical_power_curve = analysis.compute_historical_power_curve(
         saved_sessions, power_curve, session_summary.get("activity_date"),
-        _power_window_days(settings),
+        _power_window_days(settings), session_summary["is_treadmill"],
     )
     load_context = compute_load_context(session_summary, saved_sessions, settings)
 
@@ -468,6 +474,11 @@ def parse_fit(file_stream, filename):
     result["explanation"] = session_tools.explain_session(result, session_summary, saved_sessions, settings)
     result["ai_prompt"] = ai_prompt.session_prompt(result, session_summary, saved_sessions, settings)
     return result
+
+
+def _same_activity_start(a, b):
+    da, db_ = analysis._parse_date(a.get("activity_date")), analysis._parse_date(b.get("activity_date"))
+    return da is not None and da == db_
 
 
 def _same_session(a, b):
@@ -936,7 +947,22 @@ def _load_saved_session(session_id):
         raise LookupError("No existe esa sesión en el historial.")
     downloader = garmin_sync._download if garmin_sync.connection() else None
     result, origin = session_tools.load_full_result(session, _parse_upload, downloader)
+    _refresh_old_json(result, session, sessions)
     return session, sessions, result, origin
+
+
+def _refresh_old_json(result, session, sessions):
+    """Los JSON exportados antes traen su análisis ya hecho, sin saber nada de
+    la cinta: si la sesión lo es, se ajusta aquí (parse_fit ya lo hace solo)."""
+    summary = result["session_summary"]
+    if not treadmill.is_treadmill(session) or summary.get("is_treadmill"):
+        return
+    summary.update({k: session.get(k) for k in (*treadmill.MARK_FIELDS, "tss_estimate", "intensity_factor", "tss_method")})
+    treadmill.apply(summary)
+    treadmill.scale_records(result.get("record_series") or [], treadmill.distance_factor(summary))
+    result["historical_power_curve"] = analysis.compute_historical_power_curve(
+        sessions, result.get("power_curve"), summary.get("activity_date"),
+        _power_window_days(db.get_settings()), True)
 
 
 @app.route("/api/sessions/<int:session_id>/analysis")
@@ -1032,6 +1058,28 @@ def delete_duplicate_sessions():
 def delete_session(session_id):
     db.delete_session(session_id)
     return jsonify({"status": "deleted"})
+
+
+@app.route("/api/sessions/<int:session_id>/treadmill", methods=["POST"])
+def mark_treadmill(session_id):
+    """Marca (o desmarca) una sesión como hecha en cinta y, si se indica, la
+    distancia y la inclinación que marcó la máquina. Recalcula la carga."""
+    body = request.get_json(silent=True) or {}
+    session = next((s for s in db.list_sessions() if s["id"] == session_id), None)
+    if session is None:
+        return jsonify({"error": "No existe esa sesión en el historial."}), 404
+    if session.get("sport") not in analysis.RUNNING_SPORTS:
+        return jsonify({"error": "Solo se pueden marcar como cinta las sesiones de carrera o caminata."}), 400
+    try:
+        values = treadmill.validate(body)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    real, watch = values.get("treadmill_distance_m"), treadmill.raw(session).get("distance_m")
+    if real and watch and not treadmill.MIN_RATIO <= real / watch <= treadmill.MAX_RATIO:
+        return jsonify({"error": f"El reloj midió {watch / 1000:.2f} km: revisa la distancia de la cinta."}), 400
+    db.update_session(session_id, values)
+    store_recomputed_loads()
+    return jsonify(next(s for s in db.list_sessions() if s["id"] == session_id))
 
 
 @app.route("/api/pmc", methods=["GET"])
@@ -1271,7 +1319,8 @@ def _backfill_job():
     st = _backfill_status()
     try:
         sessions = db.list_sessions()
-        pending = [s for s in sessions if not s.get("device_max_hr") or s.get("hr_zone_seconds") is None]
+        pending = [s for s in sessions if not s.get("device_max_hr") or s.get("hr_zone_seconds") is None
+                   or s.get("sub_sport") is None]
         st.update(running=True, done=0, total=len(pending), errors=[],
                   message="Releyendo los archivos originales…")
         downloader = garmin_sync._download if garmin_sync.connection() else None
@@ -1279,7 +1328,8 @@ def _backfill_job():
             try:
                 result, _origin = session_tools.load_full_result(s, _parse_upload, downloader)
                 summary = result.get("session_summary") or {}
-                device = analysis.device_thresholds(result.get("messages") or [])
+                messages = result.get("messages") or []
+                device = analysis.device_thresholds(messages)
                 if result.get("record_series"):
                     dec = analysis.compute_decoupling(result["record_series"])
                 else:
@@ -1296,6 +1346,7 @@ def _backfill_job():
                     "device_ftp": summary.get("device_ftp") or device["ftp"],
                     "decoupling_pct": summary.get("decoupling_pct", dec["pct"] if dec else None),
                     "hr_zone_seconds": [z["seconds"] for z in zones] if zones else None,
+                    "sub_sport": analysis.detect_sub_sport(messages),
                 })
             except Exception as e:
                 st["errors"].append(f"{(s.get('activity_date') or '')[:10]} {s.get('source_file')}: {e}")

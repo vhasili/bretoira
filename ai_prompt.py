@@ -37,6 +37,7 @@ from datetime import date, timedelta
 import analysis
 import session_tools
 import training_plan
+import treadmill
 
 WEEKDAYS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
 SPORTS = {"running": "carrera", "trail_running": "trail", "walking": "caminata", "hiking": "senderismo",
@@ -64,6 +65,10 @@ def _f(v, nd=0, unit=""):
 
 def _sport(s):
     return SPORTS.get(str(s or ""), str(s or "—"))
+
+
+def _sport_of(s):
+    return _sport(s.get("sport")) + (" en cinta" if treadmill.is_treadmill(s) else "")
 
 
 def _pace(dist_m, secs):
@@ -141,7 +146,7 @@ def _load_block(point, title):
 def _session_row(s):
     d = _when(s)
     return [
-        _date(d, with_time=True), _sport(s.get("sport")),
+        _date(d, with_time=True), _sport_of(s),
         _f((s.get("distance_m") or 0) / 1000, 1), _f((s.get("duration_s") or 0) / 60, 0),
         _pace(s.get("distance_m"), s.get("duration_s")), _f(s.get("avg_hr"), 0), _f(s.get("avg_power"), 0),
         _f(s.get("normalized_power"), 0), _f(s.get("avg_cadence_total"), 0), _f(s.get("avg_stance_time"), 0),
@@ -153,10 +158,15 @@ SESSION_HEADERS = ["Fecha", "Deporte", "Km", "Min", "Ritmo /km", "FC media", "Po
                    "Cadencia", "GCT ms", "TSS", "IF", "Desacople %"]
 
 
+TREADMILL_TABLE_NOTE = ("Nota: en las sesiones «en cinta» (interior) la potencia, el ritmo y el GCT no son comparables con los de "
+                        "las sesiones al aire libre; su TSS se calcula por pulso.")
+
+
 def _sessions_table(title, sessions):
     if not sessions:
         return None
-    return f"## {title}\n" + _table(SESSION_HEADERS, [_session_row(s) for s in sessions])
+    note = f"\n\n{TREADMILL_TABLE_NOTE}" if any(treadmill.is_treadmill(s) for s in sessions) else ""
+    return f"## {title}\n" + _table(SESSION_HEADERS, [_session_row(s) for s in sessions]) + note
 
 
 def _previous_sessions(ref_dt, sessions, days=42):
@@ -204,7 +214,7 @@ def _session_detail(result, session, level="##", include_series=True):
     parts = []
     summary = [
         ("Fecha y hora de inicio", _date(me, with_time=True)),
-        ("Deporte", _sport(s.get("sport") or (result or {}).get("sport"))),
+        ("Deporte", _sport_of({**s, "sport": s.get("sport") or (result or {}).get("sport")})),
         ("Distancia", _f((s.get("distance_m") or 0) / 1000, 2, " km")),
         ("Duración en movimiento", session_tools._fmt_duration(s.get("duration_s"))),
         ("Ritmo medio", _pace(s.get("distance_m"), s.get("duration_s")) + " min/km"),
@@ -221,6 +231,11 @@ def _session_detail(result, session, level="##", include_series=True):
         ("HRV (RMSSD) durante la sesión", _f(s.get("hrv_rmssd_ms"), 1, " ms")),
         ("TSS estimado / factor de intensidad", f"{_f(s.get('tss_estimate'), 0)} / {_f(s.get('intensity_factor'), 2)}"),
     ]
+    if treadmill.is_treadmill(s):
+        incline = s.get("treadmill_incline_pct")
+        summary.insert(2, ("Cinta", f"inclinación {_f(incline, 1, ' %') if incline is not None else 'no indicada'}; distancia "
+                                    f"{'según la cinta' if s.get('treadmill_distance_m') else 'estimada por el reloj'}. "
+                                    + session_tools.TREADMILL_NOTE))
     parts.append(f"{h} Resumen de la sesión\n" + "\n".join(f"- {k}: {v}" for k, v in summary))
     if not result or not result.get("messages"):
         parts.append("(De esta sesión solo hay resumen: no está disponible el archivo con vueltas y parciales.)")

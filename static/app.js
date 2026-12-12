@@ -551,6 +551,7 @@ function renderResults(data) {
   $("#noDataTablesMsg").classList.add("hidden");
 
   renderSummary(data);
+  renderTreadmillBox(data);
   renderMap(data);
   renderChart(data);
   renderZones(data);
@@ -567,7 +568,7 @@ function renderSummary(data) {
   const lc = data.load_context;
   const items = [
     [data.source_file, "Archivo"],
-    [s.sport || "-", "Deporte"],
+    [escHtml(s.sport || "-") + (s.is_treadmill ? " (cinta)" : ""), "Deporte"],
     [fmtDuration(s.duration_s), "Duración"],
     [fmtDistance(s.distance_m), "Distancia"],
     [fmtNum(s.avg_hr, 0) + (s.avg_hr ? " bpm" : ""), "FC media"],
@@ -612,6 +613,76 @@ function fmtDistance(meters) {
   return meters >= 1000 ? `${(meters / 1000).toFixed(2)} km` : `${Math.round(meters)} m`;
 }
 
+/* ---------------- Cinta de correr ---------------- */
+const RUNNING_SPORTS = ["running", "walking", "hiking", "trail_running", "track_running"];
+
+function renderTreadmillBox(data) {
+  const s = data.session_summary || {};
+  const on = !!s.is_treadmill;
+  $("#treadmillBox").classList.toggle("hidden", !RUNNING_SPORTS.includes(s.sport));
+  $("#treadmillCheck").checked = on;
+  $("#treadmillForm").classList.toggle("hidden", !on);
+  $("#treadmillKm").value = s.treadmill_distance_m ? String(s.treadmill_distance_m / 1000).replace(".", ",") : "";
+  $("#treadmillIncline").value = s.treadmill_incline_pct != null ? String(s.treadmill_incline_pct).replace(".", ",") : "";
+  $("#treadmillStatus").textContent = "";
+  const hasGps = (data.record_series || []).some(r => r.position_lat_degrees != null);
+  $("#treadmillHint").textContent = on
+    ? (s.treadmill == null ? "Lo dice el propio reloj. Desmárcala si no es así." : "")
+    : (!hasGps && s.treadmill == null ? "El archivo no trae GPS: si corriste en cinta, márcala." : "");
+}
+
+async function postTreadmill(id, body) {
+  const resp = await fetch(`/api/sessions/${id}/treadmill`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  const result = await resp.json();
+  if (!resp.ok) throw new Error(result.error || "No se pudo guardar.");
+  return result;
+}
+
+// Guarda la marca de la sesión abierta (si aún no está en el historial, la
+// guarda antes) y vuelve a cargarla con los valores ya ajustados.
+async function saveTreadmill(body) {
+  const data = currentData;
+  if (!data) return;
+  const controls = $all("#treadmillBox input, #treadmillBox button");
+  const status = $("#treadmillStatus");
+  controls.forEach(c => { c.disabled = true; });
+  status.textContent = "Recalculando…";
+  try {
+    let id = data.saved_session_id;
+    if (!id) {
+      const resp = await fetch("/api/sessions", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data.session_summary),
+      });
+      const saved = await resp.json();
+      if (!resp.ok) throw new Error(saved.error || "No se pudo guardar la sesión.");
+      id = saved.id;
+    }
+    await postTreadmill(id, body);
+    const resp = await fetch(`/api/sessions/${id}/analysis`);
+    const fresh = await resp.json();
+    if (!resp.ok) throw new Error(fresh.error || "No se pudo volver a abrir la sesión.");
+    if (currentData === data) {   // por si entretanto abriste otra
+      currentData = fresh;
+      renderResults(fresh);
+      status.textContent = body.treadmill ? "✅ Guardada como sesión en cinta." : "✅ Vuelve a contar como carrera al aire libre.";
+    }
+    await loadHistory();
+  } catch (err) {
+    if (currentData === data) $("#treadmillCheck").checked = !!(data.session_summary || {}).is_treadmill;
+    status.textContent = "❌ " + err.message;
+  } finally {
+    controls.forEach(c => { c.disabled = false; });
+  }
+}
+
+$("#treadmillCheck").addEventListener("change", e => saveTreadmill({ treadmill: e.target.checked }));
+$("#treadmillForm").addEventListener("submit", e => {
+  e.preventDefault();
+  saveTreadmill({ treadmill: true, distance_km: $("#treadmillKm").value, incline_pct: $("#treadmillIncline").value });
+});
+
 /* ---------------- Mapa ---------------- */
 let mapPendingBounds = null;
 
@@ -625,7 +696,11 @@ function fitMap() {
 }
 
 function renderMap(data) {
-  const points = data.record_series
+  const onTreadmill = (data.session_summary || {}).is_treadmill;  // su GPS, si lo hay, no es un recorrido
+  $("#noMapMsg").textContent = onTreadmill
+    ? "Sesión en cinta: no hay recorrido que dibujar."
+    : "Este archivo no tiene datos de posición GPS.";
+  const points = onTreadmill ? [] : data.record_series
     .filter(r => r.position_lat_degrees != null && r.position_long_degrees != null)
     .map(r => [r.position_lat_degrees, r.position_long_degrees]);
 
@@ -1271,7 +1346,7 @@ function renderHistoryTable(sessions) {
   table.className = "data-table";
   table.innerHTML = `
     <thead><tr>
-      <th></th><th>Fecha</th><th></th><th class="wide-only">Archivo</th><th class="wide-only">Deporte</th><th>Duración</th><th>Distancia</th>
+      <th></th><th>Fecha</th><th></th><th class="wide-only">Archivo</th><th class="wide-only">Deporte</th><th class="treadmill-col" title="Marca las sesiones hechas en cinta">Cinta</th><th>Duración</th><th>Distancia</th>
       <th>FC media</th><th>Potencia media</th><th>Eficiencia</th><th>HRV</th><th>TSS</th><th>IF</th><th>Desacople</th><th></th><th></th><th></th>
     </tr></thead>
   `;
@@ -1280,10 +1355,11 @@ function renderHistoryTable(sessions) {
     const tr = document.createElement("tr");
     tr.innerHTML = `
       <td><input type="checkbox" class="session-select" value="${s.id}" aria-label="Elegir esta sesión para el prompt" ${selectedSessionIds.has(String(s.id)) ? "checked" : ""}></td>
-      <td>${s.activity_date ? s.activity_date.substring(0, 10) : "-"}</td>
+      <td>${s.activity_date ? s.activity_date.substring(0, 10) : "-"}${s.is_treadmill ? ' <span class="treadmill-badge">cinta</span>' : ""}</td>
       <td><button data-id="${s.id}" class="btn-secondary view-session-btn" title="Ver el análisis completo y la explicación">Ver</button></td>
       <td class="wide-only">${escHtml(s.source_file || "-")}</td>
       <td class="wide-only">${escHtml(s.sport || "-")}</td>
+      <td class="treadmill-col">${RUNNING_SPORTS.includes(s.sport) ? `<input type="checkbox" class="treadmill-toggle" data-id="${s.id}" aria-label="Sesión en cinta" ${s.is_treadmill ? "checked" : ""}>` : ""}</td>
       <td>${fmtDuration(s.duration_s)}</td>
       <td>${fmtDistance(s.distance_m)}</td>
       <td>${fmtNum(s.avg_hr, 0)}</td>
@@ -1306,6 +1382,25 @@ function renderHistoryTable(sessions) {
   wrap.querySelectorAll(".view-session-btn").forEach(btn =>
     btn.addEventListener("click", () => openSavedSession(btn.dataset.id, btn))
   );
+  wrap.querySelectorAll(".treadmill-toggle").forEach(cb => cb.addEventListener("change", async () => {
+    cb.disabled = true;
+    try {
+      await postTreadmill(cb.dataset.id, { treadmill: cb.checked });
+      // si es la sesión que tienes abierta, se refresca también
+      if (currentData && String(currentData.saved_session_id) === cb.dataset.id) {
+        const resp = await fetch(`/api/sessions/${cb.dataset.id}/analysis`);
+        if (resp.ok) { currentData = await resp.json(); renderResults(currentData); }
+      }
+      const top = wrap.scrollTop;
+      await loadHistory();
+      wrap.scrollTop = top;
+    } catch (err) {
+      cb.checked = !cb.checked;
+      cb.disabled = false;
+      showError(err.message);
+      errorBox.scrollIntoView({ behavior: "smooth" });
+    }
+  }));
   wrap.querySelectorAll(".session-select").forEach(cb => cb.addEventListener("change", () => {
     if (cb.checked) selectedSessionIds.add(cb.value); else selectedSessionIds.delete(cb.value);
     updateSelectedCount();
@@ -1573,7 +1668,10 @@ function renderLoadCharts(load) {
     data: {
       labels: weekLabels,
       datasets: [
-        { type: "bar", label: "Km", data: weeks.map(w => w.km), backgroundColor: "#93c5fd", yAxisID: "y" },
+        ...(weeks.some(w => w.treadmill_km) ? [
+          { type: "bar", label: "Km fuera", data: weeks.map(w => Math.round((w.km - w.treadmill_km) * 10) / 10), backgroundColor: "#93c5fd", yAxisID: "y", stack: "km" },
+          { type: "bar", label: "Km en cinta", data: weeks.map(w => w.treadmill_km), backgroundColor: "#f0b27a", yAxisID: "y", stack: "km" },
+        ] : [{ type: "bar", label: "Km", data: weeks.map(w => w.km), backgroundColor: "#93c5fd", yAxisID: "y" }]),
         { type: "line", label: "TSS", data: weeks.map(w => w.tss), borderColor: "#dc2626", backgroundColor: "#dc2626", tension: 0.2, yAxisID: "y1" },
         { type: "line", label: "Horas", data: weeks.map(w => w.hours), borderColor: "#16a34a", backgroundColor: "#16a34a", borderDash: [4, 3], tension: 0.2, yAxisID: "y2" },
       ],
@@ -1641,7 +1739,16 @@ function renderHistoryCharts(sessions, pmc) {
     responsive: true,
     animation: false,
     interaction: { mode: "index", intersect: false },
+    spanGaps: true,
   };
+  // En cinta el reloj no mide igual la potencia ni la técnica: esas sesiones no
+  // se dibujan en las tendencias (la línea une las de fuera).
+  const outdoor = key => sessions.map(s => (s.is_treadmill ? null : s[key]));
+  const nTreadmill = sessions.filter(s => s.is_treadmill).length;
+  $("#treadmillHistoryNote").classList.toggle("hidden", !nTreadmill);
+  $("#treadmillHistoryNote").textContent = nTreadmill
+    ? `${nTreadmill === 1 ? "1 sesión en cinta cuenta" : `${nTreadmill} sesiones en cinta cuentan`} para la carga, el pulso y los kilómetros, pero no para la potencia, la eficiencia, la técnica ni los ritmos del plan.`
+    : "";
 
   historyCharts.eff = new Chart($("#effHistoryChart"), {
     type: "line",
@@ -1649,7 +1756,7 @@ function renderHistoryCharts(sessions, pmc) {
       labels,
       datasets: [{
         label: "Eficiencia aeróbica (potencia o velocidad / FC)",
-        data: sessions.map(s => s.aerobic_efficiency_avg),
+        data: outdoor("aerobic_efficiency_avg"),
         borderColor: "#16a34a", backgroundColor: "#16a34a", tension: 0.2,
       }],
     },
@@ -1673,8 +1780,8 @@ function renderHistoryCharts(sessions, pmc) {
     data: {
       labels,
       datasets: [
-        { label: "Potencia media", data: sessions.map(s => s.avg_power), borderColor: "#059669", backgroundColor: "#059669", tension: 0.2 },
-        { label: "Potencia normalizada", data: sessions.map(s => s.normalized_power), borderColor: "#0d9488", backgroundColor: "#0d9488", tension: 0.2, borderDash: [5, 3] },
+        { label: "Potencia media", data: outdoor("avg_power"), borderColor: "#059669", backgroundColor: "#059669", tension: 0.2 },
+        { label: "Potencia normalizada", data: outdoor("normalized_power"), borderColor: "#0d9488", backgroundColor: "#0d9488", tension: 0.2, borderDash: [5, 3] },
       ],
     },
     options: commonOpts,
@@ -1685,8 +1792,8 @@ function renderHistoryCharts(sessions, pmc) {
     data: {
       labels,
       datasets: [
-        { label: "Cadencia media", data: sessions.map(s => s.avg_cadence_total), borderColor: "#7c3aed", backgroundColor: "#7c3aed", tension: 0.2, yAxisID: "y" },
-        { label: "GCT medio (ms)", data: sessions.map(s => s.avg_stance_time), borderColor: "#b91c1c", backgroundColor: "#b91c1c", tension: 0.2, yAxisID: "y1" },
+        { label: "Cadencia media", data: outdoor("avg_cadence_total"), borderColor: "#7c3aed", backgroundColor: "#7c3aed", tension: 0.2, yAxisID: "y" },
+        { label: "GCT medio (ms)", data: outdoor("avg_stance_time"), borderColor: "#b91c1c", backgroundColor: "#b91c1c", tension: 0.2, yAxisID: "y1" },
       ],
     },
     options: {

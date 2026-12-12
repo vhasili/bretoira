@@ -58,7 +58,7 @@ def _code_version():
     global _CODE
     if _CODE is None:
         h = hashlib.sha256()
-        for name in ("analysis.py", "ai_prompt.py", "app.py", "session_tools.py", "snapshot.py"):
+        for name in ("analysis.py", "ai_prompt.py", "app.py", "session_tools.py", "snapshot.py", "treadmill.py"):
             h.update((Path(__file__).parent / name).read_bytes())
         _CODE = h.hexdigest()
     return _CODE
