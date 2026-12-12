@@ -40,6 +40,23 @@ document.querySelectorAll(".brand-icon").forEach(img => {
   img.addEventListener("mouseleave", () => { img.src = img.dataset.still; });
 });
 
+/* ---- Usuario de esta página ----
+   Todas las peticiones dicen de quién son, así cada pestaña sigue con su
+   usuario aunque en otra se cambie. */
+const USER_ID = document.body.dataset.user;
+const rawFetch = window.fetch.bind(window);
+window.fetch = (url, opts = {}) => {
+  if (typeof url !== "string" || !url.startsWith("/api/")) return rawFetch(url, opts);
+  const headers = new Headers(opts.headers);
+  headers.set("X-Bretoira-User", USER_ID);
+  return rawFetch(url, { ...opts, headers }).then(resp => {
+    if (resp.status === 401) location.href = "/entrar";  // móvil: sesión caducada
+    return resp;
+  });
+};
+// preferencias del navegador, por usuario (las del primero conservan su nombre de siempre)
+const userKey = (name) => USER_ID === "principal" ? name : `${name}:${USER_ID}`;
+
 let currentData = null;
 let currentFileBaseName = "archivo";
 let chartInstance = null;
@@ -204,7 +221,7 @@ $("#garminLinkBtn").addEventListener("click", async () => {
 
   // Cuenta conectada: el servidor ya bajó y analizó la actividad.
   if (info.status === "ok") {
-    statusEl.innerHTML = `✅ Importado desde ${info.result.imported_from}`;
+    statusEl.innerHTML = `✅ Importado desde ${escHtml(info.result.imported_from)}`;
     showGarminResult(info.result);
     return;
   }
@@ -246,10 +263,59 @@ function showGarminResult(result) {
   renderResults(result);
 }
 
+/* ---- Marca del reloj: Garmin va con su propia clave API; las demás, con intervals.icu ---- */
+let watch = null;
+let garminConnected = false;
+let icuConnected = false;
+
+function renderWatchState() {
+  if (!watch) return;
+  const on = watch.source === "garmin" ? garminConnected : icuConnected;
+  $("#garminAccountState").textContent = `${watch.name} · ${on ? "conectado ✅" : "sin conectar (opcional)"}`;
+}
+
+function renderWatch(w) {
+  watch = w;
+  const garmin = w.source === "garmin";
+  $("#watchBrand").replaceChildren(...w.brands.map(b => new Option(b.name, b.id, false, b.id === w.brand)));
+  $all(".garmin-only").forEach(el => el.classList.toggle("hidden", !garmin));
+  $all(".other-only").forEach(el => el.classList.toggle("hidden", garmin));
+  $("#watchConnectStep").textContent = w.connect;
+  $("#watchConnectHint").textContent = w.connect ? `Si no aparecen tus carreras, revisa este paso: ${w.connect}` : "";
+  $all(".watch-planned").forEach(el => { el.textContent = w.planned; });
+  renderWatchState();
+}
+
+// tras conectar o cambiar de reloj, el servidor empieza a sincronizar en segundo plano
+function syncStarted() {
+  garminLastSeenRun = null;
+  pollGarminSync();
+  setTimeout(pollGarminSync, 2000);
+}
+
+$("#watchBrand").addEventListener("change", async (e) => {
+  const before = watch;
+  try {
+    const resp = await fetch("/api/watch", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ brand: e.target.value }),
+    });
+    const w = await resp.json();
+    if (!resp.ok) throw new Error(w.error || "No se pudo cambiar el reloj.");
+    renderWatch(w);
+    $("#garminMissingPanel").classList.add("hidden");
+    $("#garminStatus").classList.add("hidden");
+    syncStarted();
+  } catch (err) {
+    renderWatch(before);
+    showError(err.message);
+  }
+});
+
 /* ---- Cuenta de Garmin Connect (clave API personal, solo lectura) ---- */
 function renderGarminAccount(st) {
   const show = (id, on) => $(id).classList.toggle("hidden", !on);
-  $("#garminAccountState").textContent = st.api_key_configured ? "clave API guardada ✅" : "sin clave API (opcional)";
+  garminConnected = st.api_key_configured;
+  renderWatchState();
   show("#garminApiKeyForm", !st.api_key_configured);
   show("#garminApiKeyBox", st.api_key_configured);
 }
@@ -272,7 +338,7 @@ async function garminPost(url, body) {
   }
 }
 
-/* ---- Sincronización automática de carreras (con clave API) ---- */
+/* ---- Sincronización automática de carreras (Garmin o intervals.icu) ---- */
 let garminSyncTimer = null;
 let garminLastSeenRun;  // undefined = todavía no se consultó
 
@@ -281,12 +347,13 @@ function renderGarminSync(st) {
   bar.classList.toggle("hidden", !st.configured);
   if (!st.configured) return;
   const when = st.last_run ? ` · última: ${st.last_run.substring(11, 16)}` : "";
-  let text = `🔄 Garmin: ${st.message}${st.running ? "" : when}`;
+  let text = `🔄 ${st.source_name}: ${st.message}${st.running ? "" : when}`;
   if (st.running && st.progress && st.progress.total) text += ` (${st.progress.done}/${st.progress.total})`;
   $("#garminMissingBtn").disabled = st.running;
   if (!st.running && st.imported && st.imported.length) {
     text += " (" + st.imported.map(a => `${a.date.substring(0, 10)} ${a.name || a.activity_id}`).join(", ") + ")";
   }
+  if (st.note) text += ` ℹ️ ${st.note}`;
   if (st.last_error) text += ` ⚠️ ${st.last_error}`;
   $("#garminSyncText").textContent = text;
   bar.classList.toggle("error", !!st.last_error);
@@ -321,7 +388,7 @@ $("#garminSyncBtn").addEventListener("click", async () => {
   pollGarminSync();
 });
 
-/* ---- Buscar en Garmin las actividades que faltan en el historial ---- */
+/* ---- Buscar en tu cuenta las actividades que faltan en el historial ---- */
 const escHtml = (v) => String(v ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 async function searchGarminMissing() {
@@ -331,17 +398,18 @@ async function searchGarminMissing() {
   panel.classList.remove("hidden");
   $("#garminMissingActions").classList.add("hidden");
   list.innerHTML = "";
-  summary.textContent = "⏳ Revisando todo tu historial en Garmin Connect…";
+  summary.textContent = "⏳ Revisando tu cuenta…";
   try {
     const allTypes = $("#garminMissingAllTypes").checked ? "1" : "0";
     const allHistory = $("#garminMissingAllHistory").checked ? "1" : "0";
     const resp = await fetch(`/api/garmin/missing?all_types=${allTypes}&all_history=${allHistory}`);
     const data = await resp.json();
-    if (!resp.ok) throw new Error(data.error || "No se pudo consultar Garmin.");
+    if (!resp.ok) throw new Error(data.error || "No se pudo consultar tu cuenta.");
     const what = allTypes === "1" ? "actividades" : "carreras";
     const since = data.since ? ` desde el ${new Date(data.since + "T12:00:00").toLocaleDateString("es-ES")}` : "";
-    summary.textContent = `Garmin tiene ${data.considered} ${what}${since} (de ${data.total_in_garmin} actividades en ese período): `
-      + `${data.already_saved} ya están en tu historial, faltan ${data.missing.length}.`;
+    summary.textContent = `${data.source_name} tiene ${data.considered} ${what}${since} (de ${data.total} actividades en ese período): `
+      + `${data.already_saved} ya están en tu historial, faltan ${data.missing.length}.`
+      + (data.unavailable ? ` Otras ${data.unavailable} llegaron a intervals.icu desde Strava y no se pueden bajar.` : "");
     if (!data.missing.length) { list.innerHTML = "<p>✅ No falta ninguna.</p>"; return; }
     list.innerHTML = `<div class="table-scroll"><table class="data-table"><thead><tr><th></th><th>Fecha</th><th>Actividad</th><th>Tipo</th><th>Distancia</th><th>Duración</th></tr></thead><tbody>${
       data.missing.map(a => `<tr>
@@ -443,9 +511,12 @@ $("#garminRecentBtn").addEventListener("click", async () => {
 
 async function loadGarminStatus() {
   try {
-    const st = await (await fetch("/api/garmin/status")).json();
+    const [w, st, icu] = await Promise.all(
+      ["/api/watch", "/api/garmin/status", "/api/intervals/status"].map(async u => (await fetch(u)).json()));
+    renderWatch(w);
     renderGarminAccount(st);
-    $("#garminAccount").open = !st.api_key_configured;
+    renderIntervals(icu);
+    $("#garminAccount").open = !document.body.classList.contains("remote") && !(w.source === "garmin" ? garminConnected : icuConnected);
   } catch (err) {
     $("#garminAccountState").textContent = "no disponible";
   }
@@ -464,7 +535,7 @@ $all(".tab-btn").forEach(btn => {
     btn.classList.add("active");
     $("#" + btn.dataset.tab).classList.add("active");
     if (btn.dataset.tab === "mapTab" && mapInstance) {
-      setTimeout(() => mapInstance.invalidateSize(), 50);
+      setTimeout(fitMap, 50);
     }
   });
 });
@@ -542,6 +613,17 @@ function fmtDistance(meters) {
 }
 
 /* ---------------- Mapa ---------------- */
+let mapPendingBounds = null;
+
+// El recorrido solo se puede encuadrar con el mapa a la vista: si se dibujó con
+// la pestaña oculta, se encuadra al abrirla (una vez, para respetar tu zoom).
+function fitMap() {
+  if (!mapInstance || !$("#map").clientWidth) return;
+  mapInstance.invalidateSize();
+  if (mapPendingBounds) mapInstance.fitBounds(mapPendingBounds, { padding: [20, 20], animate: false });
+  mapPendingBounds = null;
+}
+
 function renderMap(data) {
   const points = data.record_series
     .filter(r => r.position_lat_degrees != null && r.position_long_degrees != null)
@@ -569,7 +651,9 @@ function renderMap(data) {
   const polyline = L.polyline(points, { color: "#2563eb", weight: 4 }).addTo(mapInstance);
   L.marker(points[0]).addTo(mapInstance).bindPopup("Inicio");
   L.marker(points[points.length - 1]).addTo(mapInstance).bindPopup("Fin");
-  mapInstance.fitBounds(polyline.getBounds(), { padding: [20, 20] });
+  mapPendingBounds = polyline.getBounds();
+  mapInstance.setView(mapPendingBounds.getCenter(), 13);
+  fitMap();
 }
 
 /* ---------------- Gráfico ---------------- */
@@ -650,15 +734,25 @@ function renderChart(data) {
   function draw() {
     const datasets = buildDatasets();
     if (chartInstance) chartInstance.destroy();
+    const narrow = window.innerWidth < 700;
     chartInstance = new Chart($("#metricsChart"), {
       type: "line",
       data: { labels, datasets },
       options: {
+        ...(narrow ? { aspectRatio: 1 } : {}),
         responsive: true,
         animation: false,
         interaction: { mode: "index", intersect: false },
         scales: {
-          x: { ticks: { maxTicksLimit: 10 }, title: { display: true, text: "Tiempo / punto" } },
+          x: {
+            ticks: {
+              maxTicksLimit: narrow ? 5 : 10,
+              maxRotation: narrow ? 0 : 50,
+              // en el eje basta la hora; la fecha completa sigue en el detalle del punto
+              callback(value) { return String(this.getLabelForValue(value)).replace(/^\d{4}-\d\d-\d\dT(\d\d:\d\d).*$/, "$1"); },
+            },
+            title: { display: !narrow, text: "Hora" },
+          },
         },
       },
     });
@@ -1177,8 +1271,8 @@ function renderHistoryTable(sessions) {
   table.className = "data-table";
   table.innerHTML = `
     <thead><tr>
-      <th></th><th>Fecha</th><th>Archivo</th><th>Deporte</th><th>Duración</th><th>Distancia</th>
-      <th>FC media</th><th>Potencia media</th><th>Eficiencia</th><th>HRV</th><th>TSS</th><th>IF</th><th>Desacople</th><th></th><th></th><th></th><th></th>
+      <th></th><th>Fecha</th><th></th><th class="wide-only">Archivo</th><th class="wide-only">Deporte</th><th>Duración</th><th>Distancia</th>
+      <th>FC media</th><th>Potencia media</th><th>Eficiencia</th><th>HRV</th><th>TSS</th><th>IF</th><th>Desacople</th><th></th><th></th><th></th>
     </tr></thead>
   `;
   const tbody = document.createElement("tbody");
@@ -1187,8 +1281,9 @@ function renderHistoryTable(sessions) {
     tr.innerHTML = `
       <td><input type="checkbox" class="session-select" value="${s.id}" aria-label="Elegir esta sesión para el prompt" ${selectedSessionIds.has(String(s.id)) ? "checked" : ""}></td>
       <td>${s.activity_date ? s.activity_date.substring(0, 10) : "-"}</td>
-      <td>${s.source_file || "-"}</td>
-      <td>${s.sport || "-"}</td>
+      <td><button data-id="${s.id}" class="btn-secondary view-session-btn" title="Ver el análisis completo y la explicación">Ver</button></td>
+      <td class="wide-only">${escHtml(s.source_file || "-")}</td>
+      <td class="wide-only">${escHtml(s.sport || "-")}</td>
       <td>${fmtDuration(s.duration_s)}</td>
       <td>${fmtDistance(s.distance_m)}</td>
       <td>${fmtNum(s.avg_hr, 0)}</td>
@@ -1198,7 +1293,6 @@ function renderHistoryTable(sessions) {
       <td title="${escHtml(s.tss_method || "")}">${s.tss_estimate ? fmtNum(s.tss_estimate, 0) : "-"}</td>
       <td>${s.intensity_factor ? fmtNum(s.intensity_factor, 2) : "-"}</td>
       <td>${s.decoupling_pct != null ? fmtNum(s.decoupling_pct, 1) + " %" : "-"}</td>
-      <td><button data-id="${s.id}" class="btn-secondary view-session-btn" title="Ver el análisis completo y la explicación">Ver</button></td>
       <td><button data-id="${s.id}" class="btn-secondary ai-prompt-btn" title="Prompt anónimo con los datos de esta sesión para pegar en una IA">Prompt IA</button></td>
       <td><button data-id="${s.id}" class="btn-secondary coach-json-btn" title="JSON compacto para pasarle a una IA entrenadora">JSON IA</button></td>
       <td><button data-id="${s.id}" class="btn-secondary delete-session-btn">Borrar</button></td>
@@ -1411,7 +1505,7 @@ function renderLoadPanel(load) {
     $("#loadNote").textContent = "Todavía no hay TSS calculado en tus sesiones: pulsa «Recalcular carga (TSS)».";
     return;
   }
-  $("#loadPanelDate").textContent = `(hoy, ${t.date})`;
+  $("#loadPanelDate").textContent = `(${document.body.classList.contains("viewer") ? "el" : "hoy,"} ${t.date})`;
   $("#loadCards").innerHTML = [
     loadCard(fmtNum(t.ctl, 0), "Forma (CTL)", "Carga media de ~42 días: tu nivel de entrenamiento acumulado."),
     loadCard(fmtNum(t.atl, 0), "Fatiga (ATL)", "Carga media de ~7 días: cuánto te cargaste esta última semana."),
@@ -1654,11 +1748,11 @@ let planVariants = {};
 let lastPlan = null;
 
 function loadPlanVariants() {
-  try { planVariants = JSON.parse(localStorage.getItem("planVariants") || "{}") || {}; }
+  try { planVariants = JSON.parse(localStorage.getItem(userKey("planVariants")) || "{}") || {}; }
   catch (e) { planVariants = {}; }
 }
 function savePlanVariants() {
-  try { localStorage.setItem("planVariants", JSON.stringify(planVariants)); } catch (e) { /* sin almacenamiento */ }
+  try { localStorage.setItem(userKey("planVariants"), JSON.stringify(planVariants)); } catch (e) { /* sin almacenamiento */ }
 }
 
 function planDays() { return $all(".plan-day").filter(cb => cb.checked).map(cb => Number(cb.value)); }
@@ -1858,40 +1952,36 @@ function dayCard(d, plan) {
 
 // Objetivo de las sesiones en el reloj (automático, pulso, ritmo o potencia): se recuerda
 function planTarget() {
-  try { return localStorage.getItem("planTarget") || "auto"; } catch (e) { return "auto"; }
+  try { return localStorage.getItem(userKey("planTarget")) || "auto"; } catch (e) { return "auto"; }
 }
 $all(".plan-target").forEach(sel => {
   sel.value = planTarget();
-  sel.addEventListener("change", () => { try { localStorage.setItem("planTarget", sel.value); } catch (e) { /* sin almacenamiento */ } });
+  sel.addEventListener("change", () => { try { localStorage.setItem(userKey("planTarget"), sel.value); } catch (e) { /* sin almacenamiento */ } });
 });
 
 // Propuesta de Bretoira (7 días) o plan hecho con IA: dos vistas de la misma pestaña
 let planView = "bretoira";
 function showPlanView(view) {
   planView = view === "ai" ? "ai" : "bretoira";
-  try { localStorage.setItem("planView", planView); } catch (e) { /* sin almacenamiento */ }
+  try { localStorage.setItem(userKey("planView"), planView); } catch (e) { /* sin almacenamiento */ }
   $all(".plan-switch-btn").forEach(b => b.classList.toggle("active", b.dataset.view === planView));
   $("#planViewBretoira").classList.toggle("hidden", planView !== "bretoira");
   $("#planViewAi").classList.toggle("hidden", planView !== "ai");
 }
 $all(".plan-switch-btn").forEach(b => b.addEventListener("click", () => showPlanView(b.dataset.view)));
 
-// intervals.icu: puente oficial hacia el calendario de Garmin
-let icuConnected = false;
+// intervals.icu: puente oficial hacia el calendario del reloj
 
 function renderIntervals(st) {
   icuConnected = !!st.configured;
+  renderWatchState();
   $all(".icu-off").forEach(el => el.classList.toggle("hidden", icuConnected));
   $all(".icu-on").forEach(el => el.classList.toggle("hidden", !icuConnected));
   $all(".icu-badge").forEach(el => { el.textContent = icuConnected ? `✅ conectado (${st.athlete_id})` : ""; });
   $all(".day-icu").forEach(btn => {
     btn.disabled = !icuConnected;
-    btn.title = icuConnected ? "Crea la sesión ese día en intervals.icu (y de ahí en Garmin)" : "Conecta intervals.icu (recuadro de arriba)";
+    btn.title = icuConnected ? "Crea la sesión ese día en tu calendario de intervals.icu" : "Conecta intervals.icu (recuadro de arriba)";
   });
-}
-
-async function loadIntervals() {
-  try { renderIntervals(await (await fetch("/api/intervals/status")).json()); } catch (e) { /* sin conexión */ }
 }
 
 $all(".icu-save").forEach(btn => btn.addEventListener("click", () => withBusy(btn, "⏳ Comprobando…", async () => {
@@ -1907,14 +1997,18 @@ $all(".icu-save").forEach(btn => btn.addEventListener("click", () => withBusy(bt
     $all(".icu-key, .icu-athlete").forEach(i => { i.value = ""; });
     renderIntervals(r);
     status.textContent = "✅ Conectado con intervals.icu.";
+    if (watch && watch.source === "intervals") syncStarted();
   } catch (err) {
     status.textContent = "❌ " + err.message;
   }
 })));
 
 $all(".icu-delete").forEach(btn => btn.addEventListener("click", async () => {
-  if (!confirm("¿Desconectar intervals.icu? Se borra la clave guardada (las sesiones ya enviadas siguen en tu calendario).")) return;
+  if (!confirm("¿Desconectar intervals.icu? Se borra la clave guardada. Tus carreras bajadas y las sesiones ya enviadas se conservan.")) return;
   renderIntervals(await (await fetch("/api/intervals/key", { method: "DELETE" })).json());
+  $all(".icu-status").forEach(el => { el.textContent = ""; });
+  $("#garminMissingPanel").classList.add("hidden");
+  pollGarminSync();
 }));
 
 $all(".icu-all").forEach(btn => btn.addEventListener("click", () => {
@@ -1936,13 +2030,12 @@ async function sendToIntervals(btn, date) {
     const r = await resp.json();
     if (!resp.ok) throw new Error((r.error || "No se pudo enviar.") + (r.sent && r.sent.length ? ` (se enviaron ${r.sent.length} antes del error)` : ""));
     const n = r.sent.length;
-    status.innerHTML = `✅ ${n === 1 ? "Sesión enviada" : `${n} sesiones enviadas`} a tu calendario. <a href="${r.url}" target="_blank" rel="noopener">Ver en intervals.icu</a> · llegará a Garmin Connect en unos minutos.`;
+    status.innerHTML = `✅ ${n === 1 ? "Sesión enviada" : `${n} sesiones enviadas`} a tu calendario. <a href="${r.url}" target="_blank" rel="noopener">Ver en intervals.icu</a>${watch && watch.brand === "garmin" ? " · llegará a Garmin Connect en unos minutos." : ""}`;
   } catch (err) {
     status.textContent = "❌ " + err.message;
   }
   btn.disabled = false;
 }
-loadIntervals();
 
 /* =====================================================================
    PLAN CON IA — prompt con tu estado + objetivo + disponibilidad, e
@@ -2080,7 +2173,7 @@ async function initAiPlan() {
     const imported = await (await fetch("/api/plan/imported")).json();
     renderAiPlan(imported);
     let saved = null;
-    try { saved = localStorage.getItem("planView"); } catch (e) { /* sin almacenamiento */ }
+    try { saved = localStorage.getItem(userKey("planView")); } catch (e) { /* sin almacenamiento */ }
     showPlanView(saved || (imported ? "ai" : "bretoira"));
   } catch (e) { /* se reintenta al abrir la pestaña */ }
 }
@@ -2096,11 +2189,166 @@ async function initPlan() {
   loadPlan();
 }
 
+/* =====================================================================
+   USUARIOS — cambiar, añadir, renombrar y borrar.
+   ===================================================================== */
+const goToUser = (id) => { location.href = `/?u=${encodeURIComponent(id)}`; };
+
+$("#userSelect").addEventListener("change", (e) => goToUser(e.target.value));
+// al volver atrás el navegador puede recordar otra opción: manda la página
+window.addEventListener("pageshow", () => { $("#userSelect").value = USER_ID; });
+
+async function usersApi(method, path, body) {
+  const resp = await fetch("/api/users" + path, {
+    method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await resp.json();
+  if (!resp.ok) throw new Error(data.error || "No se pudo completar.");
+  return data;
+}
+
+function renderUsers(list) {
+  const make = (tag, cls, text) => { const el = document.createElement(tag); el.className = cls; el.textContent = text; return el; };
+  $("#usersList").replaceChildren(...list.map(u => {
+    const li = document.createElement("li");
+    const info = document.createElement("div");
+    info.append(make("b", "", u.name + (u.id === USER_ID ? " (en esta página)" : "")),
+      make("span", "small muted-inline", [`${u.sessions} ${u.sessions === 1 ? "sesión" : "sesiones"}`,
+        u.watch, ...(u.garmin ? ["clave de Garmin"] : []), u.intervals ? "intervals.icu conectado" : "sin intervals.icu"].join(" · ")));
+    const actions = make("div", "users-actions", "");
+    const add = (label, fn) => {
+      const b = make("button", "btn-secondary", label);
+      b.type = "button";
+      b.addEventListener("click", async () => {
+        try { await fn(); } catch (err) { $("#usersStatus").textContent = "❌ " + err.message; }
+      });
+      actions.append(b);
+    };
+    if (u.id !== USER_ID) add("Abrir", () => goToUser(u.id));
+    add("Renombrar", async () => {
+      const name = prompt("Nuevo nombre:", u.name);
+      if (name === null) return;
+      const saved = await usersApi("PATCH", "/" + u.id, { name });
+      const opt = $all("#userSelect option").find(o => o.value === u.id);
+      if (opt) opt.textContent = saved.name;
+      renderUsers(await usersApi("GET", ""));
+      $("#usersStatus").textContent = "✅ Nombre cambiado.";
+    });
+    if (!u.main) add("Borrar", async () => {
+      const typed = prompt(`Se borrarán PARA SIEMPRE las ${u.sessions} sesiones, los archivos, el plan y las claves de «${u.name}». No se puede deshacer.\n\nPara confirmarlo, escribe su nombre:`);
+      if (typed === null) return;
+      const rest = await usersApi("DELETE", "/" + u.id, { confirm_name: typed });
+      if (u.id === USER_ID) { goToUser(rest[0].id); return; }
+      const opt = $all("#userSelect option").find(o => o.value === u.id);
+      if (opt) opt.remove();
+      renderUsers(rest);
+      $("#usersStatus").textContent = `Usuario «${u.name}» borrado.`;
+    });
+    li.append(info, actions);
+    return li;
+  }));
+}
+
+$("#usersManageBtn").addEventListener("click", async () => {
+  $("#usersStatus").textContent = "";
+  $("#usersDialog").showModal();
+  try { renderUsers(await usersApi("GET", "")); } catch (err) { $("#usersStatus").textContent = "❌ " + err.message; }
+});
+$("#usersCloseBtn").addEventListener("click", () => $("#usersDialog").close());
+$("#userAddForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try { goToUser((await usersApi("POST", "", { name: $("#userAddName").value })).id); }
+  catch (err) { $("#usersStatus").textContent = "❌ " + err.message; }
+});
+
+/* =====================================================================
+   VER EN EL MÓVIL — contraseñas, interruptores y códigos QR (solo en el
+   ordenador; el servidor rechaza esto desde otros dispositivos).
+   ===================================================================== */
+async function mobileApi(method, path, body) {
+  const resp = await fetch("/api/mobile" + path, {
+    method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await resp.json();
+  if (!resp.ok) throw new Error(data.error || "No se pudo completar.");
+  return data;
+}
+
+function renderMobile(st) {
+  const make = (tag, cls, text) => { const el = document.createElement(tag); el.className = cls; el.textContent = text || ""; return el; };
+
+  $("#mobileUsers").replaceChildren(...st.users.map(u => {
+    const li = document.createElement("li");
+    const info = make("div", "");
+    info.append(make("b", "", u.name), make("span", "small muted-inline", u.password ? "✅ con contraseña" : "sin contraseña: no puede entrar"));
+    const form = make("form", "users-actions");
+    const input = document.createElement("input");
+    Object.assign(input, { type: "password", minLength: st.min_password, maxLength: 200, required: true, autocomplete: "new-password",
+      placeholder: `Mínimo ${st.min_password} caracteres` });
+    input.setAttribute("aria-label", `Contraseña nueva de ${u.name}`);
+    form.append(input, make("button", "btn-secondary", u.password ? "Cambiar" : "Poner"));
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      mobileDo(() => mobileApi("POST", "/password", { user: u.id, password: input.value }),
+        `✅ Contraseña de «${u.name}» guardada.${u.password ? " Se han cerrado sus sesiones en el móvil." : ""}`);
+    });
+    li.append(info, form);
+    return li;
+  }));
+
+  const address = (box, way, missing) => {
+    box.replaceChildren();
+    if (!way.on) return;
+    if (!way.url) { box.append(make("p", "small", "⚠️ " + missing)); return; }
+    if (way.qr) {
+      const img = document.createElement("img");
+      Object.assign(img, { src: way.qr, alt: "Código QR con la dirección de Bretoira", className: "mobile-qr" });
+      box.append(img);
+    }
+    box.append(make("code", "mobile-url", way.url));
+  };
+  $all("[data-way]").forEach(cb => { cb.checked = st[cb.dataset.way].on; });
+  address($("#mobileWifi"), st.wifi, "No encuentro la dirección de este ordenador en la red. Comprueba que está conectado al wifi.");
+  address($("#mobileTailscale"), st.tailscale, st.tailscale.installed
+    ? "Tailscale está instalado pero no conectado. Ábrelo, inicia sesión y vuelve a abrir esta ventana."
+    : "Tailscale no está instalado en este ordenador.");
+  $("#mobileCloseSessions").disabled = !st.sessions;
+  $("#mobileStatus").textContent = st.error ? "❌ " + st.error : "";
+}
+
+async function mobileDo(action, done) {
+  try {
+    renderMobile(await action());
+    if (done) $("#mobileStatus").textContent = done;
+  } catch (err) {
+    try { renderMobile(await mobileApi("GET", "")); } catch (e) { /* se muestra el primer error */ }
+    $("#mobileStatus").textContent = "❌ " + err.message;
+  }
+}
+
+$("#mobileBtn").addEventListener("click", () => { $("#mobileDialog").showModal(); mobileDo(() => mobileApi("GET", "")); });
+$("#mobileCloseBtn").addEventListener("click", () => $("#mobileDialog").close());
+$all("[data-way]").forEach(cb => cb.addEventListener("change", () =>
+  mobileDo(() => mobileApi("POST", "", { which: cb.dataset.way, on: cb.checked }))));
+$("#mobileCloseSessions").addEventListener("click", () => mobileDo(() => mobileApi("DELETE", "/sessions"), "Sesiones cerradas en todos los móviles."));
+
 document.addEventListener("DOMContentLoaded", () => {
   loadGarminStatus();
+  // en el móvil se entra a consultar: se abre por el historial, no por un mapa vacío
+  if (document.body.classList.contains("remote")) $('.tab-btn[data-tab="historyTab"]').click();
   pollGarminSync();
   initPlan();
   initAiPlan();
   loadSettings();
   loadHistory();
 });
+
+// Botón «atrás» de la app de Android. Devuelve true si ha hecho algo.
+window.bretoiraBack = () => {
+  const dialog = $("dialog[open]");
+  if (dialog) { dialog.close(); return true; }
+  if ($("#historyTab").classList.contains("active")) return false;
+  $('.tab-btn[data-tab="historyTab"]').click();
+  $("#historyTab").scrollIntoView();
+  return true;
+};

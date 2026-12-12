@@ -6,7 +6,7 @@
 
 **Bretoira** es una aplicación para corredores de asfalto y de montaña que analiza tus entrenamientos a partir de los archivos `.fit` de tu reloj (Garmin, Polar, Suunto, Coros…), sigue tu carga y tu fatiga a lo largo de las semanas y te propone el entrenamiento de los próximos 7 días según la carrera que estás preparando.
 
-Corre **en tu ordenador**: tus archivos se analizan en local y no se suben a ningún servidor. Solo se conecta a Garmin Connect si tú lo configuras, para bajar tus actividades.
+Corre **en tu ordenador**: tus archivos se analizan en local y no se suben a ningún servidor. Solo se conecta a Garmin Connect o a intervals.icu si tú lo configuras, para bajar tus actividades y enviar tus sesiones.
 
 ---
 
@@ -15,6 +15,8 @@ Corre **en tu ordenador**: tus archivos se analizan en local y no se suben a nin
 - **Análisis de cada sesión**: mapa, gráficos (FC, potencia, ritmo, cadencia corregida, altitud, tiempo de contacto, oscilación vertical, zancada, eficiencia aeróbica), zonas de pulso y de potencia, curva de potencia, vueltas y todos los datos del archivo en tablas. Incluye una **explicación en lenguaje claro** de la sesión.
 - **Historial y carga**: TSS, forma (CTL), fatiga (ATL), frescura (TSB), ACWR, rampa, monotonía y strain, volumen semanal, distribución de intensidad (80/20), Potencia Crítica y su evolución, curva de potencia actual, HRV, desacople aeróbico y deriva del tiempo de contacto.
 - **Plan de entrenamiento**: según tu carrera objetivo (maratón, media, 10K, rápida o trail), la fecha, el tiempo que buscas, tus días disponibles y tu estado actual. Bretoira te propone los próximos 7 días, o le pides a una IA un plan de varias semanas y lo importas. Cada sesión viene en tramos con duración, ritmo y potencia, y se envía al **calendario de Garmin a través de intervals.icu**, desde donde llega a tu reloj.
+- **En el móvil**: app para Android que guarda tus sesiones y funciona sin el ordenador y sin internet. También desde el navegador (Android y iPhone), en el wifi de casa o con Tailscale.
+- **Otras marcas**: Apple Watch, Polar, Suunto, COROS, Amazfit, Huawei y Wahoo, a través de intervals.icu.
 - **Integración con Garmin Connect**: sincronización automática de tus carreras con la **clave API personal** de Garmin, importación desde un enlace o desde el `.zip` exportado, y búsqueda de las actividades que faltan.
 - **Prompt para una IA entrenadora**: arma un texto listo para pegar en ChatGPT, Claude, Gemini, etc., con tus datos **anonimizados** (sin nombres, lugares, GPS ni identificadores), para pedir una segunda opinión sin instalar ninguna IA.
 - **Exportación** a JSON completo, CSV y JSON compacto para IA.
@@ -54,9 +56,75 @@ y abre **http://127.0.0.1:5000**. En macOS/Linux la clave API de Garmin se guard
 - Con **varios**, pulsa **"Importar N archivos al historial"**: se analizan y se guardan todos en orden de fecha.
 - **Cadencia**: muchos relojes la registran contando un solo pie; Bretoira la corrige automáticamente en carrera (ambos pies).
 
+### Varios usuarios
+
+Arriba a la derecha está el selector de **Usuario**; con **Gestionar** puedes añadir, renombrar o borrar usuarios. Cada uno tiene **su propio** historial, configuración, objetivo, plan, archivos `.fit` y **sus claves de Garmin y de intervals.icu**; nada se comparte ni se compara entre ellos.
+
+- **A la vez**: cada pestaña trabaja con su usuario (la dirección acaba en `?u=…`), así que puedes tener dos abiertas con personas distintas. La sincronización automática con Garmin recorre a todos los que tengan clave.
+- **Tus datos de antes** quedan en el primer usuario («Usuario 1»; cámbiale el nombre con **Renombrar**). Ese no se puede borrar.
+- **Borrar un usuario** elimina para siempre sus sesiones, archivos y claves; hay que escribir su nombre para confirmarlo.
+- **En el ordenador no hay contraseñas**: los usuarios separan los datos, no los protegen. Cualquiera que use tu sesión de Windows puede abrirlos. Desde el móvil sí hace falta contraseña (siguiente apartado).
+
+### App para Android (sin el ordenador encendido)
+
+La app guarda en el teléfono una copia de todo lo ya analizado: historial, sesiones, gráficos, zonas, curva de potencia, carga y plan. El ordenador sigue descargando y analizando; solo tiene que estar encendido **mientras sincronizas**.
+
+1. En el ordenador, pulsa **📱 Ver en el móvil**, pon una **contraseña** a tu usuario y activa **En el wifi de casa**.
+2. Con el teléfono en el mismo wifi, apunta con la cámara al **código QR**. En la página que se abre, pulsa **Descargar la app** e instálala. Android avisa porque no viene de Google Play: hay que permitir al navegador instalar aplicaciones.
+3. Vuelve a esa página y pulsa **Abrir en la app**. Escribe tu usuario y tu contraseña y pulsa **Sincronizar**. La primera vez tarda unos minutos; después solo se copian los cambios.
+
+- Es un **visor**: subir archivos, descargar de Garmin y crear o cambiar planes se hace en el ordenador.
+- Sin internet, el mapa muestra la ruta pero no el fondo.
+- Las sesiones sin archivo `.fit` original aparecen en el historial, pero no se pueden abrir.
+- Cada teléfono guarda un solo usuario. **Borrar los datos de este teléfono** está en la pantalla de sincronizar.
+- Necesita Android 8 o posterior. La sesión dura 30 días: después la app te pide otra vez la contraseña para sincronizar, pero los datos guardados se siguen viendo.
+
+**Para crear tú la app** (solo si cambias el código): `python android/build.py`. Al principio de ese archivo están las herramientas que necesita. La firma se crea en `data/firma_android/`: guarda una copia, porque sin ella no podrás actualizar una app ya instalada.
+
+### Ver Bretoira en el navegador del móvil (Android y iPhone)
+
+El móvil abre en su navegador el Bretoira de tu ordenador, que tiene que estar **encendido, sin suspender y con Bretoira abierto**. Viene apagado.
+
+1. En el ordenador, pulsa **📱 Ver en el móvil** (arriba a la derecha) y pon una **contraseña** a cada usuario que vaya a entrar.
+2. Activa una opción o las dos:
+   - **En el wifi de casa**: el móvil tiene que estar en el mismo wifi. La conexión no va cifrada, así que no lo actives en wifis públicos o de otras personas.
+   - **También fuera de casa, con Tailscale**: red privada y cifrada. Instala [Tailscale](https://tailscale.com/download) en el ordenador y en el móvil, y entra en los dos con la misma cuenta. El móvil tiene que tener Tailscale conectado.
+3. Apunta con la cámara al **código QR** y entra con tu usuario y tu contraseña (la sesión dura 30 días).
+4. Para tenerlo como una app: en iPhone (Safari), **Compartir → Añadir a pantalla de inicio**; en Android (Chrome), **⋮ → Añadir a pantalla de inicio**.
+
+**Seguridad:** cada persona ve solo sus datos. Las claves, la marca del reloj, los usuarios y las contraseñas solo se cambian desde el ordenador. Tras 5 intentos fallidos hay que esperar 5 minutos. **«Cerrar sesión en todos los móviles»** sirve si pierdes uno. No abras el puerto 5001 en el router: para entrar desde fuera, usa Tailscale.
+
+**Si el móvil no conecta:** comprueba que está en el mismo wifi (no en el de invitados) o con Tailscale conectado. Si Windows pregunta por el cortafuegos, permite Python en redes privadas; si tu wifi de casa figura en Windows como «Red pública», cámbiala a «Red privada». Si la dirección del ordenador ha cambiado, vuelve a escanear el código.
+
+### Elegir tu reloj (Garmin, Apple Watch, Polar, Suunto, COROS…)
+
+Despliega **«⌚ Mi reloj»** debajo del recuadro y elige la marca. Cada usuario tiene la suya.
+
+| Reloj | De dónde salen las carreras | Sesiones del plan en el reloj |
+|---|---|---|
+| **Garmin** | Garmin Connect, con su clave API | Sí |
+| **Suunto, COROS, Wahoo** | intervals.icu | Sí |
+| **Amazfit (Zepp)** | intervals.icu | Solo algunos modelos |
+| **Apple Watch** | App del iPhone (p. ej. HealthFit) → intervals.icu | Con una app del iPhone (p. ej. HealthFit o Intervals.icu Companion) |
+| **Polar** | intervals.icu | No: Polar no las admite |
+| **Huawei** | intervals.icu | Sin confirmar |
+| **Otra marca** | intervals.icu, si la admite | Depende de la marca |
+
+**Para las marcas que no son Garmin** (una sola vez):
+
+1. Crea tu cuenta gratuita en [intervals.icu](https://intervals.icu).
+2. Haz que tus carreras lleguen allí: en **Settings → Connections** conecta tu marca y activa la descarga de actividades. Con **Apple Watch** no hay conexión directa (Apple Salud no tiene una API web): hace falta una app del iPhone que suba los entrenamientos a intervals.icu.
+3. En **Settings → Developer Settings** copia tu **API Key** y tu **Athlete ID**, pégalos en Bretoira y pulsa **Conectar**.
+
+Desde entonces las carreras de los últimos 6 meses se bajan solas al abrir Bretoira y cada hora, igual que con Garmin. Se baja el archivo original; si era `.gpx` o `.tcx`, el `.fit` que genera intervals.icu.
+
+- **Las que llegan desde Strava no se pueden bajar**: Strava no lo permite. Conecta el reloj directamente con intervals.icu.
+- Los datos dependen del reloj: puede que falten los umbrales, la HRV o la dinámica de carrera.
+- También puedes arrastrar los `.fit` de cualquier marca.
+
 ### Conectar con Garmin Connect
 
-Despliega **"Cuenta de Garmin Connect"** debajo del recuadro:
+Despliega **«⌚ Mi reloj»** debajo del recuadro y elige **Garmin**:
 
 - **Clave API personal.** En Garmin Connect web: **Configuración → Clave de API personal** (https://connect.garmin.com/app/settings/personalApiToken) → **Crear clave** → cópiala (Garmin la muestra una sola vez) y pégala en Bretoira. Desde ese momento, **cada vez que abres Bretoira (y cada hora) se bajan solas las carreras de los últimos 6 meses** que todavía no tengas. La clave **solo permite leer** datos.
 - Bretoira **no pide tu correo ni tu contraseña de Garmin**: solo usa la clave API oficial, que es de solo lectura.
@@ -94,7 +162,7 @@ Todo está en la pestaña **🗓️ Plan de entrenamiento**.
 
 Los dos planes se pueden **exportar en JSON** (y volver a importar).
 
-### Enviar las sesiones al calendario de Garmin (con intervals.icu)
+### Enviar las sesiones al calendario del reloj (con intervals.icu)
 
 Garmin no deja que programas personales escriban en su calendario: solo lo permite a empresas asociadas. Una de ellas es [intervals.icu](https://intervals.icu) (gratis), así que Bretoira la usa de puente:
 
@@ -105,9 +173,9 @@ Bretoira  →  intervals.icu  →  Garmin Connect  →  tu reloj
 **Configuración (una sola vez):**
 
 1. Crea tu cuenta en intervals.icu.
-2. En **Settings → Connections**, conecta **Garmin** y activa la subida de **entrenamientos planificados** (planned workouts).
+2. En **Settings → Connections**, conecta **Garmin** (o tu marca, si lo admite: mira la tabla de [Elegir tu reloj](#elegir-tu-reloj-garmin-apple-watch-polar-suunto-coros)) y activa la subida de **entrenamientos planificados** (planned workouts).
 3. En **Settings → Developer Settings**, copia tu **API Key** y tu **Athlete ID** (empieza por «i»).
-4. En Bretoira, abre **«📅 Enviar al calendario de Garmin (con intervals.icu)»** en la pestaña del plan, pega los dos datos y pulsa **Conectar**. La clave se comprueba con intervals.icu y se guarda cifrada en `data/`.
+4. En Bretoira, abre **«📅 Enviar al calendario del reloj (con intervals.icu)»** en la pestaña del plan, pega los dos datos y pulsa **Conectar**. La clave se comprueba con intervals.icu y se guarda cifrada en `data/`.
 
 **Uso:**
 
@@ -135,8 +203,11 @@ El prompt lleva **solo datos y métricas** (no las conclusiones de Bretoira) y e
 ## Privacidad
 
 - Todo se guarda en la carpeta **`data/`** de tu ordenador: historial (`history.db`), copias de tus `.fit` originales, las claves API de Garmin y de intervals.icu (cifradas con tu usuario de Windows).
+- Si hay varios usuarios, los datos de los demás están en `data/usuarios/`, cada uno en su carpeta, y la lista de nombres en `data/usuarios.json`.
+- La app de Android guarda la copia en su carpeta privada, sin claves de Garmin ni de intervals.icu, y fuera de las copias de seguridad de Google. Solo se conecta a direcciones de red local o Tailscale y, para el fondo del mapa, a OpenStreetMap.
+- Las contraseñas para entrar desde el móvil están en `data/acceso.json`, solo como resumen (scrypt): no se pueden leer.
 - **`data/` nunca se sube a GitHub** (está en `.gitignore`). Si compartes la carpeta del programa por otro medio, borra antes `data/`.
-- Bretoira solo se conecta a internet para hablar con Garmin Connect y con intervals.icu (si los configuras) y para cargar el mapa (OpenStreetMap), las fuentes y las librerías de gráficos.
+- Bretoira solo se conecta a internet para hablar con Garmin Connect y con intervals.icu (si los configuras) y para cargar el fondo del mapa (OpenStreetMap). Las fuentes y las librerías de gráficos van incluidas en el programa.
 
 ---
 
@@ -145,7 +216,7 @@ El prompt lleva **solo datos y métricas** (no las conclusiones de Bretoira) y e
 - **"Windows protegió su PC" al abrir `iniciar.bat`**: pulsa "Más información" → "Ejecutar de todas formas".
 - **"python no se reconoce como un comando"**: reinstala Python marcando "Add python.exe to PATH" y reinicia el ordenador.
 - **El navegador no se abre solo**: entra a `http://127.0.0.1:5000`.
-- **El firewall pide permiso**: Bretoira abre un servidor local solo en tu máquina; puedes permitirlo.
+- **El firewall pide permiso**: pasa al activar «Ver en el móvil»; permite solo las redes privadas.
 - **"disk I/O error" al guardar**: mueve la carpeta fuera de OneDrive/Dropbox/Google Drive.
 - **Una sesión no se puede abrir con "Ver"**: falta su archivo original; vuelve a subir su `.fit` (no se duplica).
 - **Garmin rechaza la clave API**: puede haber vencido; crea una nueva en Garmin Connect.
@@ -162,8 +233,13 @@ bretoira/
 ├── session_tools.py       ← sesiones guardadas: explicación y JSON para IA
 ├── training_plan.py       ← plan de 7 días y exportación a Garmin
 ├── ai_prompt.py           ← prompts anonimizados para IA
+├── users.py               ← varios usuarios independientes
 ├── plan_exchange.py       ← formato JSON de los planes (importar / exportar)
-├── intervals_client.py    ← envío de sesiones al calendario de intervals.icu
+├── snapshot.py            ← copia de los datos para la app de Android
+├── android/               ← app de Android (código, build.py y bretoira.apk)
+├── mobile.py              ← acceso desde el móvil (contraseñas, sesiones, QR)
+├── watches.py             ← marcas de reloj y cómo se conecta cada una
+├── intervals_client.py    ← intervals.icu: baja carreras y envía sesiones al calendario
 ├── garmin_personal_api.py ← API personal oficial de Garmin (clave API)
 ├── garmin_sync.py         ← sincronización y búsqueda de actividades
 ├── db.py                  ← historial local (SQLite)
@@ -195,4 +271,4 @@ En resumen (el texto que vale es el de `LICENSE`):
 
 ### Componentes de terceros
 
-Flask (BSD-3-Clause), fitparse (MIT), requests (Apache-2.0), Leaflet (BSD-2-Clause), Chart.js (MIT), fuentes Barlow Condensed e IBM Plex (SIL Open Font License) y mapas de OpenStreetMap (© colaboradores de OpenStreetMap, ODbL). Garmin y Garmin Connect son marcas de Garmin Ltd.; Bretoira no está afiliado a Garmin.
+Flask (BSD-3-Clause), fitparse (MIT), requests (Apache-2.0), segno (BSD-3-Clause), Leaflet (BSD-2-Clause), Chart.js (MIT), fuentes Barlow Condensed e IBM Plex (SIL Open Font License) y mapas de OpenStreetMap (© colaboradores de OpenStreetMap, ODbL). Garmin y Garmin Connect son marcas de Garmin Ltd.; Bretoira no está afiliado a Garmin.

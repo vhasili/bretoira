@@ -15,8 +15,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """
-intervals_client.py — envía las sesiones del plan al calendario de
-intervals.icu. Si tu cuenta de intervals.icu está conectada a Garmin (con la
+intervals_client.py — habla con intervals.icu en los dos sentidos:
+
+  - BAJA las carreras de los relojes que no son Garmin (Apple Watch, Polar,
+    Suunto, COROS…), con su archivo original;
+  - ENVÍA las sesiones del plan a su calendario.
+
+Si tu cuenta de intervals.icu está conectada a Garmin (con la
 subida de entrenamientos planificados activada), intervals las pasa a tu
 calendario de Garmin Connect y de ahí al reloj.
 
@@ -36,18 +41,25 @@ entrenamientos de intervals.icu (el mismo que usa su web), p. ej.:
     - Suave 10m 5:30-6:10/km Pace
 """
 
+import gzip
+import io
 import json
+import re
 import threading
-from pathlib import Path
+import zipfile
 
 import requests
 
+import users
 from garmin_personal_api import _decrypt, _encrypt
 
 BASE_URL = "https://intervals.icu/api/v1"
-CONF_FILE = Path(__file__).parent / "data" / "intervals.bin"
 TIMEOUT = 30
 _lock = threading.Lock()
+
+
+def _conf_file():
+    return users.data_dir() / "intervals.bin"  # cada usuario con su cuenta
 
 
 class IntervalsError(Exception):
@@ -59,10 +71,10 @@ class IntervalsError(Exception):
 # ---------------------------------------------------------------------------
 
 def _load():
-    if not CONF_FILE.exists():
+    if not _conf_file().exists():
         return None
     try:
-        return json.loads(_decrypt(CONF_FILE.read_bytes()))
+        return json.loads(_decrypt(_conf_file().read_bytes()))
     except Exception:
         return None
 
@@ -72,7 +84,7 @@ def status():
     return {"configured": bool(conf), "athlete_id": conf.get("athlete_id") if conf else None}
 
 
-def _request(method, path, key, **kw):
+def _send(method, path, key, **kw):
     try:
         resp = requests.request(method, BASE_URL + path, auth=("API_KEY", key), timeout=TIMEOUT, **kw)
     except requests.RequestException as e:
@@ -80,6 +92,11 @@ def _request(method, path, key, **kw):
     if resp.status_code in (401, 403):
         raise IntervalsError("intervals.icu rechazó la clave API o el número de atleta. "
                              "Cópialos de nuevo desde intervals.icu → Settings → Developer Settings.")
+    return resp
+
+
+def _request(method, path, key, **kw):
+    resp = _send(method, path, key, **kw)
     if resp.status_code == 404:
         raise IntervalsError("intervals.icu no encuentra ese atleta. Revisa el número (empieza por «i»).")
     if not resp.ok:
@@ -96,14 +113,88 @@ def save(key, athlete_id=""):
     with _lock:
         info = _request("GET", f"/athlete/{athlete_id}", key) or {}
         real_id = str(info.get("id") or athlete_id)
-        CONF_FILE.parent.mkdir(parents=True, exist_ok=True)
-        CONF_FILE.write_bytes(_encrypt(json.dumps({"key": key, "athlete_id": real_id})))
+        _conf_file().parent.mkdir(parents=True, exist_ok=True)
+        _conf_file().write_bytes(_encrypt(json.dumps({"key": key, "athlete_id": real_id})))
     return status()
 
 
 def delete():
     with _lock:
-        CONF_FILE.unlink(missing_ok=True)
+        _conf_file().unlink(missing_ok=True)
+
+
+# ---------------------------------------------------------------------------
+# Bajar actividades (relojes que no son Garmin)
+# ---------------------------------------------------------------------------
+
+# Los ids de intervals.icu llevan este prefijo en Bretoira para no confundirlos
+# con los de Garmin, que también empiezan el nombre del archivo.
+ID_PREFIX = "icu_"
+OLDEST = "2000-01-01"
+MAX_FILE_BYTES = 200 * 1024 * 1024
+_FIELDS = "id,name,type,source,start_date_local,distance,moving_time"
+
+
+def _conf():
+    conf = _load()
+    if not conf:
+        raise IntervalsError("Primero conecta tu cuenta de intervals.icu.")
+    return conf
+
+
+def list_activities(start_date=None):
+    """Actividades de la cuenta, de la más reciente a la más antigua.
+    Las que intervals.icu recibió de Strava vienen con unavailable=True: las
+    condiciones de Strava no permiten bajarlas."""
+    conf = _conf()
+    rows = _request("GET", f"/athlete/{conf['athlete_id']}/activities", conf["key"],
+                    params={"oldest": start_date or OLDEST, "fields": _FIELDS}) or []
+    out = []
+    for a in rows:
+        if a.get("source") == "MANUAL" or not a.get("id"):
+            continue  # apuntada a mano: no tiene archivo
+        out.append({
+            "activity_id": f"{ID_PREFIX}{a['id']}",
+            "name": a.get("name"),
+            "type": a.get("type"),
+            "start_local": a.get("start_date_local"),
+            "distance_m": a.get("distance"),
+            "duration_s": a.get("moving_time"),
+            "unavailable": a.get("source") == "STRAVA" or not a.get("type"),
+        })
+    return out
+
+
+def _fit_bytes(data):
+    """El .fit que haya en 'data' (suelto, .gz o .zip), o None si no es un .fit."""
+    try:
+        if data[:2] == b"\x1f\x8b":
+            with gzip.GzipFile(fileobj=io.BytesIO(data)) as gz:
+                data = gz.read(MAX_FILE_BYTES + 1)
+        if data[:2] == b"PK":
+            with zipfile.ZipFile(io.BytesIO(data)) as zf:
+                fits = [i for i in zf.infolist() if i.filename.lower().endswith(".fit") and i.file_size <= MAX_FILE_BYTES]
+                data = zf.read(fits[0]) if fits else b""
+    except (OSError, EOFError, ValueError, zipfile.BadZipFile):
+        return None
+    return data if data[8:12] == b".FIT" and len(data) <= MAX_FILE_BYTES else None
+
+
+def download_original(activity_id):
+    """(bytes, nombre) del .fit de una actividad. Primero el original; si era
+    .gpx o .tcx, el .fit que genera intervals.icu con sus datos."""
+    icu_id = str(activity_id).removeprefix(ID_PREFIX)
+    if not re.fullmatch(r"i?\d+", icu_id):
+        raise IntervalsError("Número de actividad de intervals.icu no válido.")
+    key = _conf()["key"]
+    codes = []
+    for path in ("file", "fit-file"):
+        resp = _send("GET", f"/activity/{icu_id}/{path}", key)
+        fit = _fit_bytes(resp.content) if resp.ok else None
+        if fit:
+            return fit, f"{ID_PREFIX}{icu_id}.fit"
+        codes.append(str(resp.status_code))
+    raise IntervalsError(f"intervals.icu no tiene un archivo .fit de esta actividad (respuestas {', '.join(codes)}).")
 
 
 # ---------------------------------------------------------------------------

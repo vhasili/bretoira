@@ -40,3 +40,6 @@ desktop.ini
 .DS_Store
 ~$*
 *.tmp
+
+# App de Android: archivos intermedios (la firma está en data/)
+android/build/

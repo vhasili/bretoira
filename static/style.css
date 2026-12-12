@@ -593,3 +593,60 @@ footer { text-align: center; color: var(--muted); font-size: 0.82rem; padding: 0
 .plan-switch-btn.active { background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
 .target-help { margin: .3rem 0 .5rem 1.1rem; padding: 0; }
 .target-help li { margin: .15rem 0; }
+
+/* --- Usuarios --- */
+.brand { flex-wrap: wrap; }
+.user-switch { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.user-switch label { color: #b9c6d1; font-size: 0.9rem; }
+.user-switch select, .user-switch button { font: 500 0.95rem var(--font-body); color: #fff; background: #26394f;
+  border: 1px solid #4a637d; border-radius: var(--radius-sm); padding: 7px 10px; max-width: 12rem; width: auto; cursor: pointer; }
+.user-switch button:hover { background: #36506b; }
+.users-dialog { padding: 20px; }
+.users-dialog h3 { margin-top: 0; }
+.users-list { list-style: none; margin: 1rem 0; padding: 0; }
+.users-list li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 16px;
+  padding: 10px 0; border-top: 1px solid var(--border); }
+.users-list li > div:first-child { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.users-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.watch-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0; }
+.watch-row select { width: auto; }
+
+/* --- Ver en el móvil --- */
+.remote .local-only, body:not(.remote) .remote-only { display: none !important; }
+.user-switch { flex-wrap: wrap; }
+.user-name { color: #fff; font-weight: 500; overflow-wrap: anywhere; }
+.mobile-way { border-top: 1px solid var(--border); padding: 12px 0; }
+.mobile-way p { margin: 6px 0; }
+.mobile-qr { display: block; width: 190px; height: 190px; border-radius: 8px; margin: 10px 0; }
+.mobile-url { font-size: 1.05rem; overflow-wrap: anywhere; user-select: all; }
+.login { max-width: 380px; margin-top: 8vh; }
+.login form { display: grid; gap: 8px; }
+.login img { border-radius: 16px; }
+.login h1 { margin: 4px 0 8px; text-transform: uppercase; letter-spacing: .04em; }
+.login button { margin-top: 10px; }
+/* iPhone amplía la página al tocar un campo con letra menor de 16 px */
+@media (max-width: 720px) {
+  input[type=text], input[type=number], input[type=email], input[type=password], input[type=date], select, textarea { font-size: 16px !important; }
+}
+@media (max-width: 720px) {
+  .wide-only { display: none; }
+  #planZones { overflow-x: auto; }
+}
+
+/* --- App de Android: la misma página, solo para consultar --- */
+.app-link { display: inline-block; text-decoration: none; }
+.sync-link { color: #fff; background: #26394f; border: 1px solid #4a637d; border-radius: var(--radius-sm); padding: 9px 12px; text-decoration: none; font-weight: 500; }
+.viewer #uploadBox, .viewer #saveSessionBtn, .viewer #downloadJsonBtn, .viewer #downloadCsvBtn, .viewer .plan-goal, .viewer .icu-box,
+.viewer .day-actions, .viewer .select-row, .viewer .dedupe-row, .viewer #planExportBtn, .viewer .ai-plan-tools, .viewer #aiPlanExportBtn, .viewer #aiPlanDeleteBtn,
+.viewer #saveSettingsBtn, .viewer #aiPromptGeneralBtn, .viewer #loadRecomputeBtn, .viewer #dedupeBtn, .viewer #selectAllSessionsBtn,
+.viewer #aiPromptSelectedBtn, .viewer .session-select, .viewer #historyTableWrap .ai-prompt-btn, .viewer #historyTableWrap .coach-json-btn,
+.viewer #historyTableWrap .delete-session-btn, .viewer .pc-only { display: none !important; }
+.login-fields { display: grid; gap: 8px; }
+.login .app-link { text-align: center; }
+.viewer .history-settings, .viewer #historyTableWrap th:first-child, .viewer #historyTableWrap td:first-child { display: none; }
+/* en la app, la lista de sesiones va lo primero */
+.viewer #historyContent:not(.hidden) { display: flex; flex-direction: column; }
+.viewer #historyContent > * { min-width: 0; }
+.viewer #historyTitle { order: -2; margin-top: 0; }
+.viewer #historyTableWrap { order: -1; max-height: 55vh; overflow: auto; margin-bottom: 18px; flex: none; }
+main > .error { margin-bottom: 14px; }

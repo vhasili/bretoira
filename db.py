@@ -21,20 +21,25 @@ Guarda un RESUMEN de cada actividad analizada (no el archivo .fit completo)
 para poder comparar sesiones a lo largo del tiempo: evolución de FC, potencia,
 eficiencia aeróbica, cadencia/GCT, HRV y una estimación de CTL/ATL/TSB (PMC).
 
-Todo queda en fit_viewer/data/history.db, en tu propio ordenador.
+Todo queda en data/history.db (o en la carpeta de cada usuario, ver users.py),
+en tu propio ordenador.
 """
 
 import json
 from datetime import datetime, timezone
 import sqlite3
-from pathlib import Path
 
-DB_PATH = Path(__file__).parent / "data" / "history.db"
+import users
+
+
+def _db_path():
+    return users.data_dir() / "history.db"  # la del usuario activo
 
 
 def _connect():
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    path = _db_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -266,7 +271,7 @@ def delete_duplicate_sessions(has_original=None):
                      "kept_id": keep["id"], "kept_file": keep.get("source_file")} for g in group if g["id"] != keep["id"]]
     if removed:
         conn = _connect()
-        backup = sqlite3.connect(DB_PATH.parent / "history_backup_antes_duplicados.db")
+        backup = sqlite3.connect(_db_path().parent / "history_backup_antes_duplicados.db")
         conn.backup(backup)
         backup.close()
         conn.executemany("DELETE FROM sessions WHERE id = ?", [(r["id"],) for r in removed])

@@ -1,0 +1,22 @@
+{
+ "name": "Bretoira",
+ "short_name": "Bretoira",
+ "lang": "es",
+ "start_url": "/",
+ "scope": "/",
+ "display": "standalone",
+ "background_color": "#15212c",
+ "theme_color": "#15212c",
+ "icons": [
+  {
+   "src": "brand/bretoira_icon.png",
+   "sizes": "256x256",
+   "type": "image/png"
+  },
+  {
+   "src": "brand/bretoira_logo.png",
+   "sizes": "480x480",
+   "type": "image/png"
+  }
+ ]
+}

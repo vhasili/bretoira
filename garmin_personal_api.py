@@ -38,13 +38,13 @@ import json
 import sys
 import threading
 import time
-from pathlib import Path
 
 import requests
 
+import users
+
 BASE_URL = "https://personal.connectapi.garmin.com"
 TOKEN_URL = BASE_URL + "/personalapitoken-service/personal-api/personal-api-key/token"
-KEY_FILE = Path(__file__).parent / "data" / "garmin_api_key.bin"
 TIMEOUT = 60
 
 
@@ -94,15 +94,18 @@ def _decrypt(data: bytes) -> str:
 # ---------------------------------------------------------------------------
 
 _lock = threading.Lock()
-_token = None
-_token_exp = 0.0
+_tokens = {}  # id de usuario -> (token, vencimiento): cada uno con su cuenta
+
+
+def _key_file():
+    return users.data_dir() / "garmin_api_key.bin"
 
 
 def _load_key():
-    if not KEY_FILE.exists():
+    if not _key_file().exists():
         return None
     try:
-        return _decrypt(KEY_FILE.read_bytes())
+        return _decrypt(_key_file().read_bytes())
     except Exception:
         return None  # p. ej. archivo copiado desde otro usuario de Windows
 
@@ -157,34 +160,32 @@ def _request_token(key):
 
 
 def _get_token(force_new=False):
-    global _token, _token_exp
-    if not force_new and _token and time.time() < _token_exp - 300:
-        return _token
+    token, exp = _tokens.get(users.current(), (None, 0.0))
+    if not force_new and token and time.time() < exp - 300:
+        return token
     key = _load_key()
     if key is None:
         raise PersonalApiError("No hay ninguna clave API de Garmin guardada.")
-    _token, _token_exp = _request_token(key)
-    return _token
+    _tokens[users.current()] = _request_token(key)
+    return _tokens[users.current()][0]
 
 
 def save_key(key):
     """Comprueba la clave pidiendo un token y, si sirve, la guarda cifrada."""
-    global _token, _token_exp
     key = (key or "").strip()
     if len(key) < 20:
         raise PersonalApiError("Esa clave parece incompleta. Cópiala entera desde Garmin Connect.")
     with _lock:
         token, exp = _request_token(key)
-        KEY_FILE.parent.mkdir(parents=True, exist_ok=True)
-        KEY_FILE.write_bytes(_encrypt(key))
-        _token, _token_exp = token, exp
+        _key_file().parent.mkdir(parents=True, exist_ok=True)
+        _key_file().write_bytes(_encrypt(key))
+        _tokens[users.current()] = (token, exp)
 
 
 def delete_key():
-    global _token, _token_exp
     with _lock:
-        _token, _token_exp = None, 0.0
-        KEY_FILE.unlink(missing_ok=True)
+        _tokens.pop(users.current(), None)
+        _key_file().unlink(missing_ok=True)
 
 
 def _get(path, params=None, accept="application/json"):

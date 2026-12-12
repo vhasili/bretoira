@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<!--
+  Bretoira — análisis y plan de entrenamientos de carrera y trail
+  Copyright (C) 2026 Javier Casas
+
+  Este programa es software libre: puede redistribuirlo y/o modificarlo bajo
+  los términos de la Licencia Pública General Affero de GNU (GNU AGPL),
+  versión 3, publicada por la Free Software Foundation.
+
+  Si modifica este programa o lo usa en otro, el resultado también debe
+  publicarse con su código fuente bajo esta misma licencia (incluso si solo
+  se ofrece a otros como servicio web).
+
+  Se distribuye SIN NINGUNA GARANTÍA. Vea el archivo LICENSE para el texto
+  completo de la licencia (en inglés, versión oficial).
+
+  SPDX-License-Identifier: AGPL-3.0-only
+-->
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Entrar · Bretoira</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='vendor/fonts/fonts.css') }}">
+<link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}">
+<link rel="apple-touch-icon" href="{{ url_for('static', filename='brand/bretoira_icon.png') }}">
+<meta name="apple-mobile-web-app-title" content="Bretoira">
+<meta name="theme-color" content="#15212c">
+<link rel="icon" type="image/png" href="{{ url_for('static', filename='brand/favicon.png') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<main class="login">
+  <form class="card" method="post" action="{{ url_for('mobile_login') }}">
+    <img src="{{ url_for('static', filename='brand/bretoira_icon.png') }}" alt="" width="72" height="72">
+    <h1>Bretoira</h1>
+    {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+    <label for="name">Usuario</label>
+    <input type="text" id="name" name="name" value="{{ name }}" autocomplete="username" autocapitalize="none" maxlength="40" required>
+    <label for="password">Contraseña</label>
+    <input type="password" id="password" name="password" autocomplete="current-password" maxlength="200" required>
+    <button class="btn-primary">Entrar</button>
+    <p class="small muted-inline">La contraseña se pone en el ordenador donde está Bretoira, en «Ver en el móvil».</p>
+  </form>
+  {% if android %}
+  <section class="card">
+    <h2>App para Android</h2>
+    <p class="small">Guarda tus sesiones en el teléfono y funciona sin el ordenador y sin internet.</p>
+    <p><a class="btn-primary app-link" href="{{ url_for('android_app') }}">1. Descargar la app</a></p>
+    <p><a class="btn-secondary app-link" href="bretoira://conectar?server={{ server | urlencode }}">2. Abrir en la app</a></p>
+  </section>
+  {% endif %}
+</main>
+</body>
+</html>

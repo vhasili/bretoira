@@ -21,14 +21,16 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Bretoira · el camino de montaña entre la niebla</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{{ url_for('static', filename='vendor/fonts/fonts.css') }}">
+<link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}">
+<link rel="apple-touch-icon" href="{{ url_for('static', filename='brand/bretoira_icon.png') }}">
+<meta name="apple-mobile-web-app-title" content="Bretoira">
+<meta name="theme-color" content="#15212c">
 <link rel="icon" type="image/png" href="{{ url_for('static', filename='brand/favicon.png') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<link rel="stylesheet" href="{{ url_for('static', filename='vendor/leaflet/leaflet.css') }}" />
 </head>
-<body>
+<body data-user="{{ user.id }}"{% if viewer %} class="remote viewer"{% elif remote %} class="remote"{% endif %}>
 
 <header class="topbar">
   <div class="topbar-inner">
@@ -40,8 +42,28 @@
         <h1>Bretoira</h1>
         <p class="tagline">el camino de montaña entre la niebla</p>
       </div>
+      {% if viewer %}
+      <div class="user-switch">
+        <span class="user-name">{{ user.name }}</span>
+        <a class="sync-link" href="/sync">🔄 Sincronizar</a>
+      </div>
+      {% elif remote %}
+      <form class="user-switch" method="post" action="{{ url_for('mobile_logout') }}">
+        <span class="user-name">{{ user.name }}</span>
+        <button>Salir</button>
+      </form>
+      {% endif %}
+      <div class="user-switch local-only">
+        <label for="userSelect">Usuario</label>
+        <select id="userSelect">
+          {% for u in users %}<option value="{{ u.id }}"{% if u.id == user.id %} selected{% endif %}>{{ u.name }}</option>
+          {% endfor %}
+        </select>
+        <button id="usersManageBtn" type="button">Gestionar</button>
+        <button id="mobileBtn" type="button">📱 Ver en el móvil</button>
+      </div>
     </div>
-    <p class="subtitle">Tus sesiones analizadas, tu carga bajo control y tu semana planificada.</p>
+    <p class="subtitle">{% if viewer %}{{ synced }}{% else %}Tus sesiones analizadas, tu carga bajo control y tu semana planificada.{% endif %}</p>
   </div>
   <svg class="ridges" viewBox="0 0 1440 120" preserveAspectRatio="xMidYMax slice" aria-hidden="true" focusable="false">
     <defs>
@@ -66,14 +88,14 @@
       <span id="dropzoneText">Arrastra aquí tus archivos .fit (o los .zip de Garmin Connect), o haz clic para elegirlos. Puedes elegir varios a la vez.</span>
       <input type="file" id="fitInput" accept=".fit,.zip" multiple>
     </label>
-    <div class="garmin-link-row">
+    <div class="garmin-link-row garmin-only">
       <input type="text" id="garminLinkInput" placeholder="…o pega el enlace de tu actividad de Garmin Connect">
       <button id="garminLinkBtn" class="btn-secondary">Importar desde Garmin</button>
     </div>
     <div id="garminStatus" class="muted small hidden"></div>
 
     <div id="garminSyncBar" class="garmin-sync-bar hidden">
-      <span id="garminSyncText">🔄 Garmin: comprobando…</span>
+      <span id="garminSyncText">🔄 Comprobando…</span>
       <span class="sync-buttons">
         <button id="garminSyncBtn" class="btn-secondary">Sincronizar ahora</button>
         <button id="garminMissingBtn" class="btn-secondary">Buscar actividades que faltan</button>
@@ -93,13 +115,40 @@
     </div>
 
     <details id="garminAccount" class="garmin-account">
-      <summary>Cuenta de Garmin Connect: <span id="garminAccountState">comprobando…</span></summary>
+      <summary>⌚ Mi reloj: <span id="garminAccountState">comprobando…</span></summary>
 
-      <h4 class="garmin-section-title">Clave API personal de Garmin</h4>
-      <div id="garminApiKeyForm" class="hidden">
+      <p class="small remote-only">La marca del reloj y las claves se cambian desde el ordenador donde está Bretoira.</p>
+      <label class="small watch-row local-only">Marca de mi reloj <select id="watchBrand"></select></label>
+
+      <div class="other-only icu-box hidden">
+        <p class="small">Las carreras de tu reloj llegan a Bretoira a través de <b>intervals.icu</b> (gratis). Se configura una sola vez y
+          luego se bajan solas las de los últimos 6 meses al abrir Bretoira y cada hora.</p>
+        <div class="icu-off local-only">
+          <ol class="small">
+            <li>Crea tu cuenta en <a href="https://intervals.icu" target="_blank" rel="noopener">intervals.icu</a>.</li>
+            <li id="watchConnectStep"></li>
+            <li>En <b>Settings → Developer Settings</b>, copia tu <b>API Key</b> y tu <b>Athlete ID</b> (empieza por «i»), pégalos aquí y pulsa <b>Conectar</b>.</li>
+          </ol>
+          <div class="fit-controls">
+            <input type="password" class="icu-key" placeholder="API Key de intervals.icu" aria-label="API Key de intervals.icu" autocomplete="off">
+            <input type="text" class="icu-athlete" placeholder="Athlete ID (p. ej. i12345)" aria-label="Athlete ID de intervals.icu" autocomplete="off">
+            <button class="btn-secondary icu-save">Conectar</button>
+          </div>
+        </div>
+        <div class="icu-on hidden">
+          <p class="small"><span class="icu-badge"></span> <span id="watchConnectHint"></span></p>
+          <button class="btn-secondary icu-delete local-only">Desconectar intervals.icu</button>
+        </div>
+        <p class="small muted-inline">Si tus carreras llegan a intervals.icu desde Strava, no se pueden bajar: Strava no lo permite. Conecta el reloj directamente.</p>
+        <p class="small icu-status" role="status"></p>
+      </div>
+
+      <div class="garmin-only">
+      <h4 class="garmin-section-title local-only">Clave API personal de Garmin</h4>
+      <div id="garminApiKeyForm" class="hidden local-only">
         <p class="small">Créala en <a href="https://connect.garmin.com/app/settings/personalApiToken" target="_blank" rel="noopener">Garmin Connect → Clave de API personal</a>
           (“Crear clave”, elige el vencimiento y cópiala: Garmin la muestra una sola vez). Pégala aquí:
-          se guarda <strong>cifrada con tu usuario de Windows</strong> en <code>data/garmin_api_key.bin</code>.</p>
+          se guarda <strong>cifrada con tu usuario de Windows</strong> en la carpeta de datos de este usuario.</p>
         <div class="garmin-link-row">
           <input type="password" id="garminApiKeyInput" placeholder="Clave API personal de Garmin" autocomplete="off">
           <button id="garminApiKeySaveBtn" class="btn-secondary">Guardar clave</button>
@@ -108,11 +157,12 @@
       <div id="garminApiKeyBox" class="hidden">
         <p class="small">✅ Clave API guardada. Pega un enlace arriba, o elige una de tus últimas actividades:</p>
         <button id="garminRecentBtn" class="btn-secondary">Ver mis últimas actividades</button>
-        <button id="garminApiKeyDeleteBtn" class="btn-secondary">Borrar clave guardada</button>
+        <button id="garminApiKeyDeleteBtn" class="btn-secondary local-only">Borrar clave guardada</button>
         <div id="garminRecentList"></div>
       </div>
 
       <div id="garminAccountMsg" class="small"></div>
+      </div>
     </details>
     <div id="fileInfo" class="hidden">
       <strong id="fileName"></strong>
@@ -120,8 +170,8 @@
     </div>
     <div id="loading" class="hidden">⏳ Procesando archivo, un momento...</div>
     <div id="batchResult" class="hidden"></div>
-    <div id="errorBox" class="error hidden"></div>
   </section>
+  <div id="errorBox" class="error hidden"></div>
 
   <section id="summaryCard" class="card hidden">
     <h2>Resumen</h2>
@@ -193,7 +243,7 @@
       <h3>Tu objetivo</h3>
       <p class="muted-inline small">Con tu objetivo, tu nivel actual (Potencia Crítica y ritmos de tus sesiones) y tu carga de las últimas semanas,
         Bretoira te propone los próximos 7 días. Si prefieres un plan de varias semanas, pídeselo a una IA aquí mismo.
-        Cualquiera de los dos se envía a tu calendario de Garmin a través de intervals.icu.</p>
+        Cualquiera de los dos se envía a tu calendario de intervals.icu y, si tu reloj lo admite, de ahí al reloj.</p>
       <div class="goal-form">
         <label>Carrera
           <select id="goalRaceType">
@@ -232,13 +282,13 @@
     </div>
 
     <details class="fit-help icu-box">
-      <summary>📅 Enviar al calendario de Garmin (con intervals.icu) <span class="icu-badge small"></span></summary>
-      <div class="icu-off">
-        <p class="small">Garmin no deja que programas personales escriban en su calendario, pero <b>intervals.icu</b> (gratis) tiene conexión oficial con Garmin.
-          Bretoira pone la sesión en tu calendario de intervals.icu y este la pasa a tu Garmin Connect y, al sincronizar, a tu reloj. Se configura una sola vez:</p>
+      <summary>📅 Enviar al calendario del reloj (con intervals.icu) <span class="icu-badge small"></span></summary>
+      <div class="icu-off local-only">
+        <p class="small">Las marcas de reloj no dejan que programas personales escriban en su calendario, pero <b>intervals.icu</b> (gratis) tiene conexión oficial con varias.
+          Bretoira pone la sesión en tu calendario de intervals.icu y este la pasa a la app de tu reloj. Se configura una sola vez:</p>
         <ol class="small">
           <li>Crea tu cuenta en <a href="https://intervals.icu" target="_blank" rel="noopener">intervals.icu</a>.</li>
-          <li>En <b>Settings → Connections</b>, conecta <b>Garmin</b> y activa la subida de <b>entrenamientos planificados</b> (planned workouts).</li>
+          <li class="watch-planned"></li>
           <li>En <b>Settings → Developer Settings</b>, copia tu <b>API Key</b> y tu <b>Athlete ID</b> (empieza por «i»), pégalos aquí y pulsa <b>Conectar</b>.</li>
         </ol>
         <div class="fit-controls">
@@ -249,8 +299,8 @@
         <p class="small muted-inline">La clave se guarda cifrada en tu ordenador (carpeta <code>data/</code>) y solo se usa para hablar con intervals.icu.</p>
       </div>
       <div class="icu-on hidden">
-        <p class="small">Pulsa <b>📅 Al calendario</b> en una sesión, o envía todas de golpe. Llegan a intervals.icu al momento y a Garmin Connect en unos minutos;
-          en el reloj aparecen en el calendario del día cuando sincroniza. Si reenvías un día, se reemplaza la sesión que había (no se duplica).</p>
+        <p class="small">Pulsa <b>📅 Al calendario</b> en una sesión, o envía todas de golpe. Llegan a intervals.icu al momento. Si reenvías un día, se reemplaza la sesión que había (no se duplica).</p>
+        <p class="small"><b>Para que lleguen a tu reloj:</b> <span class="watch-planned"></span></p>
         <ul class="small target-help">
           <li><b>Automático</b>: frecuencia cardiaca en calentamiento, rodajes, tirada larga y recuperaciones; ritmo en los tramos de calidad (tempo, umbral, series, ritmo de carrera), y potencia en las cuestas. Sirve para cualquier reloj con GPS y pulso.</li>
           <li><b>Frecuencia cardiaca</b>: todo por pulso, en % de tu FC máxima (intervals.icu la pasa a pulsaciones con la FC máxima de tu perfil).</li>
@@ -266,7 +316,7 @@
             </select>
           </label>
           <button class="btn-secondary icu-all">📅 Enviar todas las sesiones de este plan</button>
-          <button class="btn-secondary icu-delete">Desconectar</button>
+          <button class="btn-secondary icu-delete local-only">Desconectar</button>
         </div>
       </div>
       <p class="small icu-status"></p>
@@ -495,7 +545,7 @@
 
       </div>
 
-      <h3>Sesiones guardadas</h3>
+      <h3 id="historyTitle">Sesiones guardadas</h3>
       <div class="dedupe-row">
         <button id="dedupeBtn" class="btn-secondary">🧹 Borrar sesiones duplicadas</button>
         <span id="dedupeStatus" class="small"></span>
@@ -511,6 +561,60 @@
   </section>
 
 </main>
+
+<dialog id="mobileDialog" class="ai-dialog users-dialog">
+  <h3>📱 Ver Bretoira en el móvil</h3>
+  <p class="small muted-inline">Sirve para Android y iPhone. Con la app de Android, el ordenador solo tiene que estar encendido mientras sincronizas; desde el navegador, siempre que quieras consultarlo.</p>
+
+  <h4>1. Contraseñas</h4>
+  <p class="small">Desde el móvil se entra con el nombre del usuario y su contraseña, y cada uno ve solo lo suyo. Sin contraseña, ese usuario no puede entrar.</p>
+  <ul id="mobileUsers" class="users-list"></ul>
+
+  <h4>2. Desde dónde</h4>
+  <div class="mobile-way">
+    <label><input type="checkbox" data-way="wifi"> <b>En el wifi de casa</b></label>
+    <p class="small muted-inline">El móvil tiene que estar en el mismo wifi. La conexión no va cifrada: no lo actives en wifis públicos o de otras personas.</p>
+    <div id="mobileWifi"></div>
+  </div>
+  <div class="mobile-way">
+    <label><input type="checkbox" data-way="tailscale"> <b>También fuera de casa, con Tailscale</b></label>
+    <p class="small muted-inline">Red privada y cifrada entre tus dispositivos. Instala <a href="https://tailscale.com/download" target="_blank" rel="noopener">Tailscale</a>
+      en el ordenador y en el móvil, y entra en los dos con la misma cuenta.</p>
+    <div id="mobileTailscale"></div>
+  </div>
+
+  <h4>3. En el móvil</h4>
+  <p class="small"><b>Con la app de Android (recomendado):</b> guarda una copia de todo y funciona sin el ordenador y sin internet. Solo lo necesitas encendido para traer novedades.</p>
+  <ol class="small">
+    <li>Con el wifi activado arriba, apunta con la cámara al código QR.</li>
+    <li>En la página que se abre, pulsa <b>Descargar la app</b> e instálala (Android avisa porque no viene de Google Play).</li>
+    <li>Vuelve a esa página y pulsa <b>Abrir en la app</b>. Escribe tu usuario y tu contraseña y pulsa <b>Sincronizar</b>.</li>
+  </ol>
+  <p class="small"><b>En el navegador (iPhone y Android):</b> necesita el ordenador encendido cada vez.</p>
+  <ol class="small">
+    <li>Apunta con la cámara al código QR, o escribe la dirección en el navegador.</li>
+    <li>Entra con tu usuario y tu contraseña. La sesión dura 30 días.</li>
+    <li>Para tenerlo como una app: en <b>iPhone</b> (Safari), Compartir → «Añadir a pantalla de inicio»; en <b>Android</b> (Chrome), menú ⋮ → «Añadir a pantalla de inicio».</li>
+  </ol>
+  <p id="mobileStatus" class="small" role="status"></p>
+  <div class="ai-actions">
+    <button id="mobileCloseSessions" type="button" class="btn-secondary">Cerrar sesión en todos los móviles</button>
+    <button id="mobileCloseBtn" type="button" class="btn-secondary">Cerrar</button>
+  </div>
+</dialog>
+
+<dialog id="usersDialog" class="ai-dialog users-dialog">
+  <h3>Usuarios</h3>
+  <p class="small muted-inline">Cada usuario tiene su propio historial, objetivo, plan y claves de Garmin y de intervals.icu.
+    No hay contraseñas: quien use este ordenador puede abrir cualquiera.</p>
+  <ul id="usersList" class="users-list"></ul>
+  <form id="userAddForm" class="garmin-link-row">
+    <input type="text" id="userAddName" maxlength="40" placeholder="Nombre del nuevo usuario" aria-label="Nombre del nuevo usuario" autocomplete="off" required>
+    <button class="btn-primary">Añadir usuario</button>
+  </form>
+  <p id="usersStatus" class="small" role="status"></p>
+  <div class="ai-actions"><button id="usersCloseBtn" type="button" class="btn-secondary">Cerrar</button></div>
+</dialog>
 
 <dialog id="aiPromptDialog" class="ai-dialog">
   <form method="dialog" class="ai-dialog-inner">
@@ -537,11 +641,11 @@
 </footer>
 
 <footer>
-  <p>Tus archivos se analizan localmente en tu ordenador y no se suben a ningún lado. Bretoira solo se conecta a Garmin Connect para bajar tus actividades, si configuras tu clave API o tu cuenta.</p>
+  <p>Tus archivos se analizan localmente en tu ordenador y no se suben a ningún lado. Bretoira solo se conecta a Garmin Connect y a intervals.icu, para bajar tus actividades y enviar tus sesiones, si configuras sus claves.</p>
 </footer>
 
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+<script src="{{ url_for('static', filename='vendor/leaflet/leaflet.js') }}"></script>
+<script src="{{ url_for('static', filename='vendor/chart.umd.min.js') }}"></script>
 <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
 </html>

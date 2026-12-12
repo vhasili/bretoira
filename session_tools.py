@@ -37,11 +37,25 @@ from datetime import timedelta
 from pathlib import Path
 
 import analysis
+import users
 
 BASE_DIR = Path(__file__).parent
-ORIGINALS_DIR = BASE_DIR / "data" / "originals"
-GARMIN_FIT_DIR = BASE_DIR / "data" / "garmin_fit"
-SESIONES_DIR = BASE_DIR.parent / "sesiones"
+
+
+def _originals_dir():
+    return users.data_dir() / "originals"
+
+
+def _garmin_fit_dir():
+    return users.data_dir() / "garmin_fit"
+
+
+def _exported_json(source):
+    """JSON exportado antes de haber varios usuarios: solo del principal."""
+    if users.current() != users.MAIN:
+        return None
+    return BASE_DIR.parent / "sesiones" / f"{Path(source).stem}.json"
+
 
 SERIES_STEP_S = 10
 CONTEXT_DAYS = 42
@@ -59,14 +73,14 @@ def store_original(fit_bytes, fit_name):
     """Guarda una copia del .fit subido, para poder reabrir la sesión luego."""
     if not fit_name:
         return
-    ORIGINALS_DIR.mkdir(parents=True, exist_ok=True)
-    path = ORIGINALS_DIR / _safe_name(fit_name)
+    _originals_dir().mkdir(parents=True, exist_ok=True)
+    path = _originals_dir() / _safe_name(fit_name)
     if not path.exists():
         path.write_bytes(fit_bytes)
 
 
 def _activity_id(source_file):
-    m = re.match(r"^(\d{6,})", source_file or "")
+    m = re.match(r"^(icu_i?\d+|\d{6,})", source_file or "")
     return m.group(1) if m else None
 
 
@@ -74,38 +88,40 @@ def has_local_original(session):
     """¿Está el archivo original de la sesión en este ordenador?"""
     source = session.get("source_file") or ""
     aid = _activity_id(source)
-    paths = [ORIGINALS_DIR / _safe_name(source), SESIONES_DIR / f"{Path(source).stem}.json"]
+    paths = [_originals_dir() / _safe_name(source), _exported_json(source)]
     if aid:
-        paths += [GARMIN_FIT_DIR / f"{aid}.zip", GARMIN_FIT_DIR / f"{aid}_ACTIVITY.fit"]
-    return any(p.exists() for p in paths)
+        paths += [_garmin_fit_dir() / f"{aid}.zip", _garmin_fit_dir() / f"{aid}_ACTIVITY.fit"]
+    return any(p is not None and p.exists() for p in paths)
 
 
-def load_full_result(session, parse_upload, download_from_garmin=None):
+def load_full_result(session, parse_upload, download=None):
     """Devuelve (resultado_completo, origen). Lanza ValueError si no hay forma
     de recuperar el archivo original de esa sesión."""
     source = session.get("source_file") or ""
-    stem = Path(source).stem
     aid = _activity_id(source)
 
-    candidates = [ORIGINALS_DIR / _safe_name(source)]
+    candidates = [_originals_dir() / _safe_name(source)]
     if aid:
-        candidates += [GARMIN_FIT_DIR / f"{aid}.zip", GARMIN_FIT_DIR / f"{aid}_ACTIVITY.fit"]
+        candidates += [_garmin_fit_dir() / f"{aid}.zip", _garmin_fit_dir() / f"{aid}_ACTIVITY.fit"]
     for path in candidates:
         if path.exists():
             return parse_upload(io.BytesIO(path.read_bytes()), path.name), f"archivo local ({path.name})"
 
-    if aid and download_from_garmin is not None:
+    if aid and download is not None:
         try:
-            data, name = download_from_garmin(aid)
+            data, name = download(aid)
         except Exception:
             data = None
+        if data and aid.startswith("icu_"):
+            store_original(data, name)
+            return parse_upload(io.BytesIO(data), name), "intervals.icu"
         if data:
-            GARMIN_FIT_DIR.mkdir(parents=True, exist_ok=True)
-            (GARMIN_FIT_DIR / name).write_bytes(data)
+            _garmin_fit_dir().mkdir(parents=True, exist_ok=True)
+            (_garmin_fit_dir() / name).write_bytes(data)
             return parse_upload(io.BytesIO(data), name), "Garmin Connect"
 
-    json_path = SESIONES_DIR / f"{stem}.json"
-    if json_path.exists():
+    json_path = _exported_json(source)
+    if json_path is not None and json_path.exists():
         with open(json_path, encoding="utf-8") as f:
             result = json.load(f)
         result.setdefault("session_summary", {k: v for k, v in session.items() if k != "id"})
@@ -113,8 +129,8 @@ def load_full_result(session, parse_upload, download_from_garmin=None):
         return result, f"JSON exportado ({json_path.name})"
 
     raise ValueError(
-        "No encontré el archivo original de esta sesión: no hay copia en Bretoira, Garmin no la "
-        "deja bajar con tu clave (¿es de otra cuenta de Garmin?) y no hay JSON exportado. "
+        "No encontré el archivo original de esta sesión: no hay copia en Bretoira, no se "
+        "puede bajar con tu clave (¿es de otra cuenta?) y no hay JSON exportado. "
         "Vuelve a subir su .fit o .zip una vez (puedes subir varios juntos): la sesión no se "
         "duplica y el original queda guardado para poder verla."
     )

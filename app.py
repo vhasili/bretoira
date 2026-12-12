@@ -36,17 +36,21 @@ import webbrowser
 import zipfile
 from pathlib import Path
 
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, g, jsonify, redirect, render_template, request, send_file, url_for
 
 import analysis
 import db
 import garmin_personal_api
 import garmin_sync
 import session_tools
+import snapshot
 import training_plan
 import ai_prompt
 import plan_exchange
 import intervals_client
+import mobile
+import users
+import watches
 
 try:
     from fitparse import FitFile
@@ -60,7 +64,212 @@ except ImportError:
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 200 * 1024 * 1024  # 200 MB por archivo, de sobra para un .fit
 
-db.init_db()
+USER_HEADER = "X-Bretoira-User"
+USER_COOKIE = "bretoira_usuario"
+
+for _user in users.list_users():  # pone al día la base de cada usuario
+    with users.use(_user["id"]):
+        db.init_db()
+
+
+MOBILE_COOKIE = "bretoira_movil"
+
+# Lo único que se puede hacer desde otro dispositivo (ver mobile.py). Lo que no
+# está aquí queda bloqueado: si añades una ruta, decide si debe estar.
+REMOTE_ENDPOINTS = {
+    "index", "static", "license_text", "mobile_login", "mobile_logout",
+    "api_parse", "api_import_batch", "garmin_link", "get_watch", "garmin_status",
+    "garmin_sync_status", "garmin_sync_now", "garmin_missing", "garmin_import_selected", "garmin_recent",
+    "get_settings", "post_settings", "get_sessions", "post_session",
+    "saved_session_analysis", "saved_session_coach_json", "saved_session_ai_prompt",
+    "selected_sessions_ai_prompt", "general_ai_prompt", "delete_duplicate_sessions", "delete_session",
+    "get_pmc", "get_plan", "plan_ai_prompt", "import_plan", "get_imported_plan", "delete_imported_plan",
+    "export_plan", "intervals_status", "plan_to_intervals", "get_load", "start_load_recompute",
+    "load_recompute_status", "get_critical_power", "get_hrv_trend",
+    "sync_login", "sync_start", "sync_status", "sync_file", "android_app",
+}
+REMOTE_PUBLIC = {"static", "license_text", "mobile_login", "mobile_logout", "sync_login", "android_app"}
+ANDROID_APK = Path(__file__).parent / "android" / "bretoira.apk"
+CSP = ("default-src 'self'; style-src 'self' 'unsafe-inline'; "
+       "img-src 'self' data: blob: https://*.tile.openstreetmap.org; "
+       "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
+
+
+def _is_remote():
+    return mobile.is_remote(request.environ)
+
+
+def _check_remote():
+    """Filtro de lo que llega por el puerto de los móviles."""
+    if not mobile.address_allowed(request.remote_addr):
+        return "Acceso no permitido desde esta red.", 403
+    if request.endpoint in REMOTE_PUBLIC:
+        return None
+    is_api = request.path.startswith("/api/")
+    g.mobile_user = mobile.session_user(request.cookies.get(MOBILE_COOKIE))
+    if g.mobile_user is None:
+        if is_api:
+            return jsonify({"error": "Tu sesión ha caducado. Vuelve a entrar."}), 401
+        return redirect(url_for("mobile_login"))
+    if request.endpoint not in REMOTE_ENDPOINTS:
+        return jsonify({"error": "Eso solo se puede hacer desde el ordenador donde está Bretoira."}), 403
+    # la cabecera evita además que otra web haga peticiones con tu sesión
+    if is_api and request.headers.get(USER_HEADER) != g.mobile_user:
+        return jsonify({"error": "No puedes ver los datos de otro usuario. Recarga la página."}), 403
+    return None
+
+
+@app.before_request
+def _select_user():
+    """Cada petición trabaja SOLO con los datos del usuario que indica la
+    página (cabecera). No se usa la cookie para esto: si cambias de usuario en
+    una pestaña, las otras siguen siendo de quien eran."""
+    users.activate(None)  # el hilo puede venir de atender a otra persona
+    if _is_remote():
+        denied = _check_remote()
+        if denied is not None:
+            return denied
+    elif re.sub(r":\d+$", "", request.host) not in LOCAL_HOSTS:
+        # una web maliciosa o un proxy no deben llegar al puerto sin contraseña
+        return "Abre Bretoira en http://127.0.0.1:5000", 403
+    if not request.path.startswith("/api/") or request.path.startswith(("/api/users", "/api/mobile", "/api/sync/login")):
+        return None
+    if request.path == "/api/health":
+        return None
+    try:
+        users.activate(request.headers.get(USER_HEADER) or "")
+    except users.UserError:
+        return jsonify({"error": "Ese usuario ya no existe. Recarga la página y elige otro."}), 400
+    return None
+
+
+@app.teardown_request
+def _forget_user(_exc):
+    users.activate(None)
+
+
+@app.after_request
+def _no_cache(resp):
+    if request.path.startswith("/api/"):
+        resp.headers["Cache-Control"] = "no-store"  # misma URL, distinto usuario
+    # sin scripts incrustados: aunque un nombre de archivo o un plan importado
+    # llevaran código, el navegador no lo ejecutaría
+    resp.headers["Content-Security-Policy"] = CSP
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    return resp
+
+
+# ---------------------------------------------------------------------------
+# Ver Bretoira en el móvil (ver mobile.py)
+# ---------------------------------------------------------------------------
+
+@app.route("/entrar", methods=["GET", "POST"])
+def mobile_login():
+    if not _is_remote():
+        return redirect(url_for("index"))
+    error, name = None, ""
+    if request.method == "POST":
+        if (request.content_length or 0) > 4096:
+            return "Petición demasiado grande.", 413
+        name = request.form.get("name", "")
+        try:
+            token = mobile.login(name, request.form.get("password"), request.remote_addr)
+        except mobile.MobileError as e:
+            error = str(e)
+        else:
+            resp = redirect(url_for("index"))
+            resp.set_cookie(MOBILE_COOKIE, token, max_age=mobile.SESSION_S, httponly=True,
+                            samesite="Lax", secure=request.is_secure)
+            return resp
+    resp = app.make_response(render_template(
+        "entrar.html", error=error, name=name, server=request.host_url.rstrip("/"),
+        android="Android" in (request.user_agent.string or "") and ANDROID_APK.exists()))
+    resp.headers["Cache-Control"] = "no-store"
+    return resp, (400 if error else 200)
+
+
+@app.route("/app/bretoira.apk")
+def android_app():
+    if not ANDROID_APK.exists():
+        return "La app de Android no está en esta copia de Bretoira.", 404
+    return send_file(ANDROID_APK, mimetype="application/vnd.android.package-archive",
+                     as_attachment=True, download_name="Bretoira.apk")
+
+
+# --- Sincronización con la app de Android (ver snapshot.py) ---
+
+@app.route("/api/sync/login", methods=["POST"])
+def sync_login():
+    if not _is_remote():
+        return jsonify({"error": "Solo para la app del móvil."}), 404
+    if (request.content_length or 0) > 4096:
+        return jsonify({"error": "Petición demasiado grande."}), 413
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"error": "Falta el usuario y la contraseña."}), 400
+    token = mobile.login(body.get("name"), body.get("password"), request.remote_addr)
+    user = users.get(mobile.session_user(token))
+    return jsonify({"token": token, "user": {"id": user["id"], "name": user["name"]}})
+
+
+@app.route("/api/sync", methods=["POST"])
+def sync_start():
+    snapshot.start(app, USER_HEADER)
+    return sync_status()
+
+
+@app.route("/api/sync", methods=["GET"])
+def sync_status():
+    return jsonify({**snapshot.status(), "user": users.get(users.current())})
+
+
+@app.route("/api/sync/file/<digest>")
+def sync_file(digest):
+    path = snapshot.file_path(digest)
+    if path is None:
+        return jsonify({"error": "Ese archivo ya no está. Vuelve a sincronizar."}), 404
+    return send_file(path, mimetype="application/octet-stream")
+
+
+@app.route("/salir", methods=["POST"])
+def mobile_logout():
+    mobile.logout(request.cookies.get(MOBILE_COOKIE))
+    resp = redirect(url_for("mobile_login"))
+    resp.delete_cookie(MOBILE_COOKIE)
+    return resp
+
+
+@app.errorhandler(mobile.MobileError)
+def _mobile_error(e):
+    return jsonify({"error": str(e)}), 400
+
+
+@app.route("/api/mobile", methods=["GET"])
+def mobile_status():
+    return jsonify(mobile.status())
+
+
+@app.route("/api/mobile", methods=["POST"])
+def mobile_switch():
+    body = request.get_json(silent=True) or {}
+    mobile.switch(app, body.get("which"), body.get("on"))
+    return mobile_status()
+
+
+@app.route("/api/mobile/password", methods=["POST"])
+def mobile_password():
+    body = request.get_json(silent=True) or {}
+    mobile.set_password(body.get("user"), body.get("password"))
+    return mobile_status()
+
+
+@app.route("/api/mobile/sessions", methods=["DELETE"])
+def mobile_close_sessions():
+    mobile.close_all_sessions()
+    return mobile_status()
 
 SEMICIRCLE_TO_DEGREES = 180.0 / (2 ** 31)
 
@@ -297,7 +506,69 @@ def recompute_loads(sessions, settings):
 
 @app.route("/")
 def index():
-    return render_template("index.html")
+    """La página de un usuario (/?u=id). Sin ?u, la del último que se usó en
+    este navegador."""
+    if _is_remote():  # desde el móvil, solo el usuario que ha iniciado sesión
+        user = users.get(g.mobile_user)
+        resp = app.make_response(render_template("index.html", user=user, users=[user], remote=True))
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+    user = users.get(request.args.get("u"))
+    if user is None:
+        last = users.get(request.cookies.get(USER_COOKIE)) or users.list_users()[0]
+        return redirect(url_for("index", u=last["id"]))
+    resp = app.make_response(render_template("index.html", user=user, users=users.list_users(), remote=False))
+    resp.set_cookie(USER_COOKIE, user["id"], max_age=365 * 86400, samesite="Lax", httponly=True)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+# ---------------------------------------------------------------------------
+# Usuarios (cada uno con su historial, sus claves y su plan; ver users.py)
+# ---------------------------------------------------------------------------
+
+def _users_json():
+    rows = []
+    for u in users.list_users():
+        with users.use(u["id"]):
+            rows.append({**u, "main": u["id"] == users.MAIN, "watch": watches.info()["name"], "sessions": len(db.list_sessions()),
+                         "garmin": garmin_personal_api.is_configured(),
+                         "intervals": intervals_client.status()["configured"]})
+    return jsonify(rows)
+
+
+@app.errorhandler(users.UserError)
+def _user_error(e):
+    return jsonify({"error": str(e)}), 400
+
+
+@app.route("/api/users", methods=["GET"])
+def get_users():
+    return _users_json()
+
+
+@app.route("/api/users", methods=["POST"])
+def create_user():
+    user = users.create((request.get_json(silent=True) or {}).get("name"))
+    with users.use(user["id"]):
+        db.init_db()
+    return jsonify(user)
+
+
+@app.route("/api/users/<user_id>", methods=["PATCH"])
+def rename_user(user_id):
+    return jsonify(users.rename(user_id, (request.get_json(silent=True) or {}).get("name")))
+
+
+@app.route("/api/users/<user_id>", methods=["DELETE"])
+def delete_user(user_id):
+    if users.get(user_id) is not None:
+        with users.use(user_id):
+            if garmin_sync.status()["running"] or _backfill_status()["running"] or snapshot.running():
+                return jsonify({"error": "Ese usuario está sincronizando, recalculando o preparando la copia del móvil. Espera a que termine."}), 409
+    users.delete(user_id, (request.get_json(silent=True) or {}).get("confirm_name"))
+    mobile.forget_user(user_id)
+    return _users_json()
 
 
 @app.route("/licencia")
@@ -493,6 +764,10 @@ def garmin_link():
         result["imported_from"] = f"Garmin Connect, API personal (actividad {activity_id})"
         return jsonify({"status": "ok", "activity_id": activity_id, "result": result})
 
+    if _is_remote():  # sin clave, el archivo quedaría en el móvil y no en el ordenador
+        return jsonify({"error": "Para importar desde un enlace en el móvil hace falta la clave API de Garmin, "
+                                 "que se guarda desde el ordenador."}), 400
+
     # Sin clave API: la descarga la hace el navegador (ver garmin_check).
     return jsonify({
         "status": "browser",
@@ -500,6 +775,23 @@ def garmin_link():
         "download_url": GARMIN_DOWNLOAD_URL.format(id=activity_id),
         "downloads_dir": str(_downloads_dir()),
     })
+
+
+@app.route("/api/watch", methods=["GET"])
+def get_watch():
+    """Marca del reloj del usuario y cómo se conecta."""
+    return jsonify(watches.info())
+
+
+@app.route("/api/watch", methods=["POST"])
+def set_watch():
+    try:
+        watches.choose((request.get_json(silent=True) or {}).get("brand"))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    if garmin_sync.connection() is not None:
+        garmin_sync.sync_in_background(_parse_upload)
+    return get_watch()
 
 
 @app.route("/api/garmin/status")
@@ -533,7 +825,7 @@ def garmin_sync_now():
 def garmin_missing():
     """Actividades de tu cuenta de Garmin que no están en el historial."""
     if garmin_sync.connection() is None:
-        return jsonify({"error": "Primero guarda tu clave API personal de Garmin."}), 400
+        return jsonify({"error": "Primero conecta la cuenta de tu reloj."}), 400
     only_running = request.args.get("all_types") != "1"
     # por defecto, los 6 meses previos; con ?all_history=1, todo el historial
     start = None if request.args.get("all_history") == "1" else garmin_sync.history_start()
@@ -541,13 +833,13 @@ def garmin_missing():
         result = garmin_sync.find_missing(only_running=only_running, start_date=start)
         return jsonify({**result, "since": start})
     except Exception as e:
-        return jsonify({"error": f"No se pudo consultar Garmin: {e}"}), 400
+        return jsonify({"error": f"No se pudo consultar tu cuenta: {e}"}), 400
 
 
 @app.route("/api/garmin/import", methods=["POST"])
 def garmin_import_selected():
     ids = (request.get_json(silent=True) or {}).get("ids") or []
-    ids = [i for i in ids if str(i).isdigit()]
+    ids = [i for i in ids if re.fullmatch(r"(icu_i?)?\d+", str(i))]
     if not ids:
         return jsonify({"error": "No elegiste ninguna actividad."}), 400
     garmin_sync.import_selected_in_background(_parse_upload, ids)
@@ -752,16 +1044,18 @@ PLAN_SETTINGS = {"goal_race_type", "goal_race_date", "goal_target_time", "goal_d
                  "goal_elevation_m", "plan_days_per_week", "plan_long_run_day",
                  "plan_available_days", "plan_weeks", "plan_notes"}
 
-IMPORTED_PLAN = Path(__file__).parent / "data" / "plan_importado.json"
+
+def _imported_plan_file():
+    return users.data_dir() / "plan_importado.json"
 
 
 def _load_imported_plan():
     """Plan importado guardado (formato JSON de Bretoira) ya listo para dibujar,
     con los ritmos/potencias completados según tu perfil actual. None si no hay."""
-    if not IMPORTED_PLAN.exists():
+    if not _imported_plan_file().exists():
         return None
     try:
-        stored = json.loads(IMPORTED_PLAN.read_text(encoding="utf-8"))
+        stored = json.loads(_imported_plan_file().read_text(encoding="utf-8"))
         profile = training_plan.athlete_profile(db.list_sessions(), db.get_settings())
         plan = plan_exchange.plan_from_json(stored["plan"], profile)
     except Exception:
@@ -782,7 +1076,16 @@ def _plan_variants():
 @app.route("/api/plan", methods=["GET"])
 def get_plan():
     """Propuesta de entrenamiento para los próximos 7 días."""
-    plan = training_plan.build_plan(db.list_sessions(), db.get_settings(), _plan_variants())
+    settings = db.get_settings()
+    variants = _plan_variants()
+    if request.args.get("variants") is None:  # la app del móvil: las que elegiste en el ordenador
+        try:
+            variants = json.loads(settings.get("plan_variants") or "{}")
+        except ValueError:
+            variants = {}
+    elif not _is_remote() and json.dumps(variants, sort_keys=True) != (settings.get("plan_variants") or "{}"):
+        db.save_settings({"plan_variants": json.dumps(variants, sort_keys=True)})
+    plan = training_plan.build_plan(db.list_sessions(), settings, variants)
     plan["api_key_configured"] = garmin_personal_api.is_configured()
     return jsonify(plan)
 
@@ -830,10 +1133,10 @@ def import_plan():
         plan = plan_exchange.plan_from_json(data, profile)
     except plan_exchange.PlanFormatError as e:
         return jsonify({"error": str(e)}), 400
-    IMPORTED_PLAN.parent.mkdir(parents=True, exist_ok=True)
+    _imported_plan_file().parent.mkdir(parents=True, exist_ok=True)
     stored = {"imported_at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
               "plan": plan_exchange.plan_to_json(plan)}
-    IMPORTED_PLAN.write_text(json.dumps(stored, ensure_ascii=False, indent=1), encoding="utf-8")
+    _imported_plan_file().write_text(json.dumps(stored, ensure_ascii=False, indent=1), encoding="utf-8")
     return jsonify(_load_imported_plan())
 
 
@@ -844,7 +1147,7 @@ def get_imported_plan():
 
 @app.route("/api/plan/imported", methods=["DELETE"])
 def delete_imported_plan():
-    IMPORTED_PLAN.unlink(missing_ok=True)
+    _imported_plan_file().unlink(missing_ok=True)
     return jsonify({"status": "deleted"})
 
 
@@ -882,9 +1185,12 @@ def intervals_status():
 def intervals_save_key():
     payload = request.get_json(silent=True) or {}
     try:
-        return jsonify(intervals_client.save(payload.get("key"), payload.get("athlete_id")))
+        saved = intervals_client.save(payload.get("key"), payload.get("athlete_id"))
     except intervals_client.IntervalsError as e:
         return jsonify({"error": str(e)}), 400
+    if garmin_sync.connection() == "intervals":
+        garmin_sync.sync_in_background(_parse_upload)  # primera sincronización
+    return jsonify(saved)
 
 
 @app.route("/api/intervals/key", methods=["DELETE"])
@@ -951,14 +1257,18 @@ def store_recomputed_loads():
         })
 
 
-_backfill_status = {"running": False, "done": 0, "total": 0, "message": "", "errors": []}
+_backfill = {}  # id de usuario -> estado
+
+
+def _backfill_status():
+    return _backfill.setdefault(users.current(), {"running": False, "done": 0, "total": 0, "message": "", "errors": []})
 
 
 def _backfill_job():
     """Relee el original de las sesiones a las que les faltan los umbrales del
     reloj, las zonas de FC o el desacople (guardadas con versiones anteriores),
     guarda esos datos y después recalcula el TSS de todas."""
-    st = _backfill_status
+    st = _backfill_status()
     try:
         sessions = db.list_sessions()
         pending = [s for s in sessions if not s.get("device_max_hr") or s.get("hr_zone_seconds") is None]
@@ -1002,15 +1312,16 @@ def _backfill_job():
 
 @app.route("/api/load/recompute", methods=["POST"])
 def start_load_recompute():
-    if not _backfill_status["running"]:
-        _backfill_status["running"] = True
-        threading.Thread(target=_backfill_job, daemon=True).start()
-    return jsonify(_backfill_status)
+    st = _backfill_status()
+    if not st["running"]:
+        st["running"] = True
+        users.start_thread(_backfill_job)
+    return jsonify(st)
 
 
 @app.route("/api/load/recompute", methods=["GET"])
 def load_recompute_status():
-    return jsonify(_backfill_status)
+    return jsonify(_backfill_status())
 
 
 @app.route("/api/critical-power", methods=["GET"])
@@ -1027,6 +1338,14 @@ def get_hrv_trend():
     return jsonify(analysis.compute_hrv_trend(sessions))
 
 
+def _prepare_phone():
+    """Deja lista la copia del usuario activo si usa el móvil, para que
+    sincronizar sea rápido."""
+    conf = mobile.enabled()
+    if conf and mobile.has_password(users.current()):
+        snapshot.start(app, USER_HEADER)
+
+
 def _open_browser():
     time.sleep(1.2)
     webbrowser.open("http://127.0.0.1:5000")
@@ -1034,7 +1353,8 @@ def _open_browser():
 
 if __name__ == "__main__":
     threading.Thread(target=_open_browser, daemon=True).start()
-    garmin_sync.start_background(_parse_upload)  # carreras nuevas de Garmin (si hay clave API)
+    garmin_sync.start_background(_parse_upload, _prepare_phone)  # carreras nuevas, si hay clave
+    mobile.apply(app)  # acceso desde el móvil, si está activado
     print("Bretoira iniciado.")
     print("Si el navegador no se abrió solo, entra a: http://127.0.0.1:5000")
     print("Para cerrar la aplicación, cierra esta ventana.")

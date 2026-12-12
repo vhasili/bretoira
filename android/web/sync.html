@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sincronizar · Bretoira</title>
+<link rel="stylesheet" href="/static/vendor/fonts/fonts.css">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<main class="login">
+  <form class="card" id="syncForm">
+    <img src="/static/brand/bretoira_icon.png" alt="" width="72" height="72">
+    <h1>Sincronizar</h1>
+    <p class="small">Copia tus sesiones del ordenador al teléfono. Después podrás verlas sin el ordenador y sin internet.</p>
+    <label for="server">Dirección del ordenador</label>
+    <input type="text" id="server" inputmode="url" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="http://192.168.1.20:5001" required>
+    <p class="small muted-inline">Está en el ordenador, en «📱 Ver en el móvil», junto al código QR.</p>
+    <div id="credentials" class="login-fields">
+      <label for="name">Usuario</label>
+      <input type="text" id="name" autocapitalize="none" autocomplete="username" maxlength="40">
+      <label for="password">Contraseña</label>
+      <input type="password" id="password" autocomplete="current-password" maxlength="200">
+    </div>
+    <button class="btn-primary" id="syncBtn">🔄 Sincronizar</button>
+    <p id="status" role="status"></p>
+    <a id="viewLink" class="btn-secondary app-link hidden" href="/">Ver mis sesiones</a>
+    <button type="button" class="btn-secondary hidden" id="switchBtn">Entrar con otro usuario</button>
+    <button type="button" class="btn-secondary hidden" id="forgetBtn">Borrar los datos de este teléfono</button>
+  </form>
+</main>
+<script src="/static/sync.js"></script>
+</body>
+</html>
