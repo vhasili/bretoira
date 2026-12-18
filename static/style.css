@@ -334,7 +334,7 @@ table.data-table td.num { text-align: right; }
 .settings-row label { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; color: var(--muted); }
 .settings-row input { width: 150px; }
 
-.history-charts { display: grid; gap: 18px; }
+.history-charts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
 .history-chart-block { border-top: 1px solid var(--border); padding-top: 14px; }
 .history-chart-block h4 { font-size: 1.15rem; }
 .chart-caption {
@@ -660,3 +660,10 @@ main > .error { margin-bottom: 14px; }
 .treadmill-form input { width: 14ch; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: inherit; font: inherit; }
 .treadmill-col { text-align: center; }
 .treadmill-badge { font-size: 0.72rem; padding: 1px 6px; border: 1px solid var(--warn); border-radius: 999px; white-space: nowrap; }
+
+/* ---------------- Calor (WBGT) ---------------- */
+.heat-dot { display: inline-block; width: 0.7em; height: 0.7em; margin-right: 6px; border-radius: 50%; border: 1px solid var(--border); }
+.heat-green { background: #4ade80; } .heat-yellow { background: #facc15; } .heat-red { background: #ef4444; } .heat-black { background: #6b21a8; }
+.heat-table td { white-space: normal; }
+.btn-link { border: 0; padding: 0 0 0 6px; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+#wbgtForm select { padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: inherit; font: inherit; }

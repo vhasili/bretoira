@@ -81,17 +81,35 @@ def _load():
 
 def status():
     conf = _load()
-    return {"configured": bool(conf), "athlete_id": conf.get("athlete_id") if conf else None}
+    return {"configured": bool(conf), "athlete_id": conf.get("athlete_id") if conf else None,
+            "athlete_name": conf.get("athlete_name") if conf else None}
+
+
+def shared_with():
+    """Nombre de otro usuario de Bretoira que envía a esta misma cuenta de
+    intervals.icu (o None): sus sesiones irían al mismo calendario."""
+    mine = status()["athlete_id"]
+    me = users.current()
+    for u in users.list_users() if mine else []:
+        if u["id"] != me:
+            with users.use(u["id"]):
+                if status()["athlete_id"] == mine:
+                    return u["name"]
+    return None
+
+
+def _send_raw(method, path, key, **kw):
+    try:
+        return requests.request(method, BASE_URL + path, auth=("API_KEY", key), timeout=TIMEOUT, **kw)
+    except requests.RequestException as e:
+        raise IntervalsError(f"No se pudo conectar con intervals.icu: {e}") from e
 
 
 def _send(method, path, key, **kw):
-    try:
-        resp = requests.request(method, BASE_URL + path, auth=("API_KEY", key), timeout=TIMEOUT, **kw)
-    except requests.RequestException as e:
-        raise IntervalsError(f"No se pudo conectar con intervals.icu: {e}") from e
+    resp = _send_raw(method, path, key, **kw)
     if resp.status_code in (401, 403):
-        raise IntervalsError("intervals.icu rechazó la clave API o el número de atleta. "
-                             "Cópialos de nuevo desde intervals.icu → Settings → Developer Settings.")
+        raise IntervalsError("intervals.icu rechazó la clave API. Entra en intervals.icu con la cuenta de esta persona "
+                             "y copia de nuevo su clave desde Settings → Developer Settings.")
     return resp
 
 
@@ -107,15 +125,29 @@ def _request(method, path, key, **kw):
 def save(key, athlete_id=""):
     """Comprueba la clave contra intervals.icu y, si sirve, la guarda cifrada."""
     key = (key or "").strip()
-    athlete_id = (athlete_id or "").strip() or "0"  # 0 = el atleta dueño de la clave
+    typed = re.sub(r"\s+", "", athlete_id or "")
     if len(key) < 10:
         raise IntervalsError("Esa clave parece incompleta. Cópiala entera desde intervals.icu.")
     with _lock:
-        info = _request("GET", f"/athlete/{athlete_id}", key) or {}
-        real_id = str(info.get("id") or athlete_id)
+        info = _request("GET", "/athlete/0", key) or {}  # 0 = el atleta dueño de la clave
+        own = str(info.get("id") or "0")
+        # el número sobra si es el del dueño; se admite sin la «i» o en mayúsculas
+        if typed and typed.lower() not in (own.lower(), own.lower().removeprefix("i")):
+            info = _other_athlete(typed, own, key)  # un entrenador con permiso sobre otra cuenta
+        real_id = str(info.get("id") or own)
         _conf_file().parent.mkdir(parents=True, exist_ok=True)
-        _conf_file().write_bytes(_encrypt(json.dumps({"key": key, "athlete_id": real_id})))
+        _conf_file().write_bytes(_encrypt(json.dumps({"key": key, "athlete_id": real_id, "athlete_name": info.get("name")})))
     return status()
+
+
+def _other_athlete(typed, own, key):
+    if re.fullmatch(r"[iI]?\d+", typed):
+        for candidate in dict.fromkeys((typed.lower(), "i" + typed.lower().removeprefix("i"))):
+            resp = _send_raw("GET", f"/athlete/{candidate}", key)
+            if resp.ok:
+                return resp.json()
+    raise IntervalsError(f"La clave es válida, pero es de la cuenta {own}, no de «{typed}». Si {own} es la cuenta de esta "
+                         "persona, deja vacío el Athlete ID. Si no, entra en intervals.icu con su cuenta y copia su clave.")
 
 
 def delete():
@@ -325,14 +357,20 @@ def send_day(day, prefer="auto"):
         raise IntervalsError("Primero conecta tu cuenta de intervals.icu (clave API).")
     if not day.get("steps"):
         raise IntervalsError("Ese día no tiene una sesión para enviar.")
+    # si dos usuarios comparten cuenta, que una sesión no pise a la del otro
+    me = users.current()
+    owner = "" if me == users.MAIN else f"{me}-"
+    title = day.get("title") or "Entrenamiento Bretoira"
+    if shared_with():
+        title = f"{users.get(me)['name']}: {title}"
     event = {
         "category": "WORKOUT",
         "type": "Run",
         "start_date_local": f"{day['date']}T00:00:00",
-        "name": day.get("title") or "Entrenamiento Bretoira",
+        "name": title,
         "description": workout_text(day, prefer),
         # mismo día → misma sesión: si la vuelves a enviar, se reemplaza
-        "external_id": f"bretoira-{day['date']}",
+        "external_id": f"bretoira-{owner}{day['date']}",
     }
     aid = conf["athlete_id"]
     result = _request("POST", f"/athlete/{aid}/events/bulk", conf["key"], params={"upsert": "true"}, json=[event])

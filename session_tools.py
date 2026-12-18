@@ -37,6 +37,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import analysis
+import climate
 import treadmill
 import users
 
@@ -413,6 +414,7 @@ def _context(session, sessions, days=CONTEXT_DAYS):
             "date": (s.get("activity_date") or "")[:16],
             "sport": s.get("sport"),
             "treadmill": treadmill.is_treadmill(s),
+            "wbgt_c": (climate.of(s) or {}).get("wbgt"),
             "distance_km": _r((s.get("distance_m") or 0) / 1000, 2),
             "duration_min": _r((s.get("duration_s") or 0) / 60, 0),
             "pace_min_km": _pace_from(s.get("distance_m"), s.get("duration_s")),
@@ -443,7 +445,8 @@ COACH_NOTES = (
     "la carga ese día: CTL (forma, 42 días), ATL (fatiga, 7 días), TSB (frescura con la que llegó = "
     "CTL - ATL del día anterior), ACWR (ATL/CTL; 0,8-1,3 óptimo, >1,5 riesgo), ramp (subida de CTL "
     "en 7 días), monotony y strain (Foster). TSS: 100 = 1 hora a umbral; intensity_factor = NP/FTP "
-    "o su equivalente por pulso. Las estimaciones (TSS, CP, HRV de sesión) son aproximadas."
+    "o su equivalente por pulso. 'weather' = tiempo medio en la zona durante la sesión: wbgt (°C, "
+    "0,7·húmeda natural + 0,2·globo + 0,1·seca), wet, globe, dry (°C), humidity (%), wind_kmh y solar (W/m²). Las estimaciones (TSS, CP, HRV de sesión) son aproximadas."
 )
 
 
@@ -518,6 +521,7 @@ def build_coach_json(result, session, sessions, settings):
             "intensity_factor": s.get("intensity_factor"),
             "tss_method": s.get("tss_method"),
             "hr_zone_seconds": s.get("hr_zone_seconds"),
+            "weather": climate.of(s),
         },
         "laps": extract_laps(result),
         "km_splits": km_splits(result),
@@ -637,6 +641,8 @@ def explain_session(result, session, sessions, settings):
     vi = (s.get("normalized_power") / s["avg_power"]) if s.get("normalized_power") and s.get("avg_power") else None
     if vi and vi > 1.08:
         out.append(f"La potencia fue irregular (índice de variabilidad {vi:.2f}): hubo cambios de ritmo, cuestas o paradas.")
+
+    out.extend(climate.explain(s))
 
     # --- desacople y fatiga ---
     dec = decoupling(result)

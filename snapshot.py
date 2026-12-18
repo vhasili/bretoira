@@ -58,7 +58,8 @@ def _code_version():
     global _CODE
     if _CODE is None:
         h = hashlib.sha256()
-        for name in ("analysis.py", "ai_prompt.py", "app.py", "session_tools.py", "snapshot.py", "treadmill.py"):
+        for name in ("analysis.py", "ai_prompt.py", "app.py", "session_tools.py", "snapshot.py", "treadmill.py",
+                     "climate.py"):
             h.update((Path(__file__).parent / name).read_bytes())
         _CODE = h.hexdigest()
     return _CODE
@@ -128,7 +129,10 @@ def _prepare(app, header):
             resp = ask(path)
             if resp.status_code != 200:
                 raise RuntimeError(f"{path} respondió {resp.status_code}")
-            items[path] = _store(resp.data)
+            data = resp.data
+            if path == "/api/intervals/status":  # puede llevar el nombre de otro usuario
+                data = json.dumps({**resp.get_json(), "shared_with": None}, ensure_ascii=False).encode()
+            items[path] = _store(data)
             st["done"] += 1
         for s in reversed(sessions):  # primero las más recientes
             path = f"/api/sessions/{s['id']}/analysis"

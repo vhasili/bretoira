@@ -130,8 +130,8 @@
             <li>En <b>Settings → Developer Settings</b>, copia tu <b>API Key</b> y tu <b>Athlete ID</b> (empieza por «i»), pégalos aquí y pulsa <b>Conectar</b>.</li>
           </ol>
           <div class="fit-controls">
-            <input type="password" class="icu-key" placeholder="API Key de intervals.icu" aria-label="API Key de intervals.icu" autocomplete="off">
-            <input type="text" class="icu-athlete" placeholder="Athlete ID (p. ej. i12345)" aria-label="Athlete ID de intervals.icu" autocomplete="off">
+            <input type="password" class="icu-key" placeholder="API Key de intervals.icu" aria-label="API Key de intervals.icu" autocomplete="new-password">
+            <input type="text" class="icu-athlete" placeholder="Athlete ID (opcional)" aria-label="Athlete ID de intervals.icu" autocomplete="off">
             <button class="btn-secondary icu-save">Conectar</button>
           </div>
         </div>
@@ -299,16 +299,19 @@
         <ol class="small">
           <li>Crea tu cuenta en <a href="https://intervals.icu" target="_blank" rel="noopener">intervals.icu</a>.</li>
           <li class="watch-planned"></li>
-          <li>En <b>Settings → Developer Settings</b>, copia tu <b>API Key</b> y tu <b>Athlete ID</b> (empieza por «i»), pégalos aquí y pulsa <b>Conectar</b>.</li>
+          <li>En <b>Settings → Developer Settings</b>, copia tu <b>API Key</b>, pégala aquí y pulsa <b>Conectar</b>. El Athlete ID solo hace falta si eres entrenador y la clave es de otra cuenta.</li>
         </ol>
+        <p class="small">👥 Cada usuario necesita <b>su propia cuenta y su propia clave</b>: las sesiones van al calendario del dueño de la clave.</p>
         <div class="fit-controls">
-          <input type="password" class="icu-key" placeholder="API Key de intervals.icu" autocomplete="off">
-          <input type="text" class="icu-athlete" placeholder="Athlete ID (p. ej. i12345)" autocomplete="off">
+          <input type="password" class="icu-key" placeholder="API Key de intervals.icu" autocomplete="new-password">
+          <input type="text" class="icu-athlete" placeholder="Athlete ID (opcional)" autocomplete="off">
           <button class="btn-secondary icu-save">Conectar</button>
         </div>
         <p class="small muted-inline">La clave se guarda cifrada en tu ordenador (carpeta <code>data/</code>) y solo se usa para hablar con intervals.icu.</p>
       </div>
+      <p class="small icu-off remote-only">Para enviar sesiones, conecta antes tu cuenta de intervals.icu desde el ordenador donde está Bretoira, con tu usuario elegido arriba.</p>
       <div class="icu-on hidden">
+        <p class="small icu-shared hidden"></p>
         <p class="small">Pulsa <b>📅 Al calendario</b> en una sesión, o envía todas de golpe. Llegan a intervals.icu al momento. Si reenvías un día, se reemplaza la sesión que había (no se duplica).</p>
         <p class="small"><b>Para que lleguen a tu reloj:</b> <span class="watch-planned"></span></p>
         <ul class="small target-help">
@@ -546,6 +549,66 @@
           </p>
         </div>
 
+        <div class="history-chart-block" id="heatBlock">
+          <h4>7. Calor: índice WBGT (temperatura de globo y bulbo húmedo)</h4>
+          <div id="weatherOff" class="pc-only">
+            <p class="small">Para saber el calor que hacía en cada sesión hay que preguntar el tiempo de ese día y lugar a
+              <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> (gratis, sin cuenta). Se le envía solo la <b>fecha</b>,
+              el <b>punto de salida redondeado a unos 10 km</b> y la <b>altitud redondeada</b>; nunca tu nombre, tu recorrido ni tus datos. Open-Meteo guarda
+              esas peticiones en sus registros hasta 90 días.</p>
+            <button id="weatherOnBtn" class="btn-primary local-only">🌡️ Activar el WBGT de mis sesiones</button>
+            <p class="small remote-only">Se activa desde el ordenador donde está Bretoira.</p>
+          </div>
+          <p id="weatherStatus" class="small muted-inline" role="status"></p>
+          <canvas id="wbgtChart" height="70" class="hidden"></canvas>
+          <p class="small muted-inline">Datos del tiempo: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a>
+            (<a href="https://creativecommons.org/licenses/by/4.0/deed.es" target="_blank" rel="noopener">CC BY 4.0</a>); el WBGT lo calcula Bretoira.
+            <button id="weatherOffBtn" class="btn-link hidden local-only pc-only">Desactivar</button></p>
+          <p class="chart-caption">
+            <strong>Qué representa:</strong> el estrés térmico real al correr. Junta en un solo número temperatura, humedad, viento y radiación solar; por eso dice mejor que el termómetro lo que le cuesta a tu cuerpo soltar calor, que al correr es sobre todo evaporando sudor. Es la media de cada sesión; la línea es la temperatura del aire.
+            <strong>Cómo leerlo:</strong> hasta unos 15 °C de WBGT el calor apenas te frena. A partir de ahí, para el mismo ritmo el pulso sube, y también el desacople: compara entre sí sesiones con un WBGT parecido antes de pensar que has perdido forma. Un WBGT de 25 °C es mucho más duro que 25 °C en el termómetro.
+          </p>
+          <details class="fit-help">
+            <summary>Cómo se calcula, qué significa cada nivel y cuánto afecta al ritmo</summary>
+            <p><b>Fórmula al aire libre:</b> WBGT = 0,7 × T húmeda + 0,2 × T globo + 0,1 × T seca</p>
+            <ul class="small">
+              <li><b>T húmeda (70 %)</b>: lo que puede enfriarte el sudor. Sube con la humedad y baja con el viento. Es la que más pesa.</li>
+              <li><b>T globo (20 %)</b>: el calor radiante del sol y del suelo, medido dentro de una esfera negra.</li>
+              <li><b>T seca (10 %)</b>: la temperatura del aire a la sombra, la de siempre.</li>
+            </ul>
+            <div class="table-scroll"><table class="data-table heat-table">
+              <thead><tr><th>WBGT</th><th>Nivel (bandera)</th><th>Qué hacer</th></tr></thead>
+              <tbody>
+                <tr><td>Menos de 18 °C</td><td><span class="heat-dot heat-green"></span>Bajo (verde)</td><td>Seguro para la mayoría. Por debajo de unos 10 °C, cuidado con el frío si te paras.</td></tr>
+                <tr><td>18–23 °C</td><td><span class="heat-dot heat-yellow"></span>Moderado (amarilla)</td><td>Más fatiga por calor: baja un poco el ritmo objetivo y cuida la hidratación.</td></tr>
+                <tr><td>23–28 °C</td><td><span class="heat-dot heat-red"></span>Alto (roja)</td><td>Riesgo de agotamiento por calor. Sin aclimatar o con patologías previas, baja mucho la intensidad.</td></tr>
+                <tr><td>Más de 28 °C</td><td><span class="heat-dot heat-black"></span>Extremo (negra)</td><td>Peligro de golpe de calor: se recomienda suspender sesiones intensas y carreras.</td></tr>
+              </tbody>
+            </table></div>
+            <p class="small">Son las banderas de carrera que se atribuyen al Colegio Americano de Medicina Deportiva (ACSM). Orientan, pero no garantizan nada: con esfuerzos intensos puede haber golpe de calor también con bandera verde. Confusión, mareo, escalofríos o dejar de sudar son señal de parar, enfriarse y pedir ayuda (112).</p>
+            <p><b>Impacto en el rendimiento</b></p>
+            <p class="small">Con calor, parte de la sangre se va a la piel para enfriarte y queda menos para los músculos.</p>
+            <ul class="small">
+              <li><b>Élite:</b> en 1258 carreras de fondo, el mejor rendimiento se dio entre 7,5 y 15 °C de WBGT, y fuera de ahí se perdió entre un 0,3 y un 0,4 % por grado. A 3:00 min/km son unos 0,5–0,7 s/km por grado (<a href="https://doi.org/10.1249/MSS.0000000000002769" target="_blank" rel="noopener">Mantzios y otros, 2022</a>).</li>
+              <li><b>Corredores populares:</b> pierden más, porque pasan más tiempo expuestos. En siete maratones, los tiempos empeoraron de forma progresiva entre 5 y 25 °C de WBGT, y más cuanto más lento era el corredor (<a href="https://doi.org/10.1249/mss.0b013e31802d3aba" target="_blank" rel="noopener">Ely y otros, 2007</a>). Como referencia divulgativa se manejan 2–4 s/km por grado, pero no es una cifra de esos estudios: tómala como orientación.</li>
+            </ul>
+            <p class="small">La temperatura de globo y la húmeda se estiman con el modelo de <a href="https://doi.org/10.1080/15459620802310770" target="_blank" rel="noopener">Liljegren y otros, 2008</a>, que con datos de estaciones meteorológicas acertó con menos de 1 °C de error. Aquí el error es mayor, porque el tiempo es el de la zona (celdas de unos 10 km) y no el de tu calle: la sombra, el asfalto o un valle cambian el valor. Las sesiones en cinta o sin GPS no llevan WBGT.</p>
+          </details>
+          <details class="fit-help pc-only" id="wbgtCalc">
+            <summary>🧮 Calculadora: WBGT y ritmo para una carrera o un entrenamiento</summary>
+            <p class="small">Pon lo que diga la previsión para la hora de salida. No se envía nada a internet.</p>
+            <form id="wbgtForm" class="treadmill-form">
+              <label>Temperatura (°C) <input type="text" inputmode="decimal" name="temp_c" required></label>
+              <label>Humedad (%) <input type="text" inputmode="decimal" name="humidity_pct" required></label>
+              <label>Viento (km/h) <input type="text" inputmode="decimal" name="wind_kmh" required></label>
+              <label>Sol <select name="sun"><option value="sunny">Pleno sol</option><option value="partial">Sol y nubes</option><option value="cloudy">Nublado</option><option value="night">De noche</option></select></label>
+              <label>Ritmo objetivo (min/km) <input type="text" name="pace" placeholder="5:10"></label>
+              <button type="submit" class="btn-secondary">Calcular</button>
+            </form>
+            <div id="wbgtResult" role="status"></div>
+          </details>
+        </div>
+
         <div class="history-chart-block">
           <h4>FC media/máxima, potencia media/NP, cadencia y GCT</h4>
           <canvas id="hrHistoryChart" height="70"></canvas>
@@ -652,7 +715,7 @@
 </footer>
 
 <footer>
-  <p>Tus archivos se analizan localmente en tu ordenador y no se suben a ningún lado. Bretoira solo se conecta a Garmin Connect y a intervals.icu, para bajar tus actividades y enviar tus sesiones, si configuras sus claves.</p>
+  <p>Tus archivos se analizan localmente en tu ordenador y no se suben a ningún lado. Bretoira solo se conecta a Garmin Connect y a intervals.icu, para bajar tus actividades y enviar tus sesiones, si configuras sus claves, y a Open-Meteo, para saber el calor que hacía, si lo activas.</p>
 </footer>
 
 <script src="{{ url_for('static', filename='vendor/leaflet/leaflet.js') }}"></script>

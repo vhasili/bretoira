@@ -584,6 +584,7 @@ function renderSummary(data) {
     [s.tss_estimate ? fmtNum(s.tss_estimate, 0) : "-", "TSS (carga)"],
     [s.intensity_factor ? fmtNum(s.intensity_factor, 2) : "-", "Factor de intensidad (IF)"],
     [s.decoupling_pct != null ? fmtNum(s.decoupling_pct, 1) + " %" : "-", "Desacople aeróbico"],
+    ...(s.weather && !s.is_treadmill ? [[`<span class="heat-dot heat-${heatLevel(s.weather.wbgt)}"></span>${fmtNum(s.weather.wbgt, 1)} °C`, "Calor (WBGT)"]] : []),
     [lc ? fmtNum(lc.ctl, 0) : "-", "Forma ese día (CTL)"],
     [lc ? fmtNum(lc.atl, 0) : "-", "Fatiga ese día (ATL)"],
     [lc ? fmtSigned(lc.tsb) : "-", "Frescura al llegar (TSB)"],
@@ -612,6 +613,91 @@ function fmtDistance(meters) {
   if (!meters) return "-";
   return meters >= 1000 ? `${(meters / 1000).toFixed(2)} km` : `${Math.round(meters)} m`;
 }
+
+/* ---------------- Calor (WBGT) ---------------- */
+const heatLevel = w => (w < 18 ? "green" : w < 23 ? "yellow" : w < 28 ? "red" : "black");
+const HEAT_COLORS = { green: "#4ade80", yellow: "#facc15", red: "#ef4444", black: "#6b21a8" };
+let weatherTimer = null;
+
+function renderHeatChart(sessions) {
+  const rows = sessions.filter(s => s.weather && !s.is_treadmill);
+  $("#wbgtChart").classList.toggle("hidden", !rows.length);
+  if (!rows.length) return;
+  historyCharts.wbgt = new Chart($("#wbgtChart"), {
+    data: {
+      labels: rows.map(s => (s.activity_date || "").substring(0, 10)),
+      datasets: [
+        { type: "line", label: "Temperatura del aire (°C)", data: rows.map(s => s.weather.dry), borderColor: "#0891b2", backgroundColor: "#0891b2", pointRadius: 2, borderWidth: 1.5, tension: 0.2 },
+        { type: "bar", label: "WBGT medio (°C)", data: rows.map(s => s.weather.wbgt), backgroundColor: rows.map(s => HEAT_COLORS[heatLevel(s.weather.wbgt)]) },
+      ],
+    },
+    options: {
+      responsive: true, animation: false, interaction: { mode: "index", intersect: false },
+      plugins: { tooltip: { callbacks: { afterBody: items => {
+        const w = rows[items[0].dataIndex].weather;
+        return `Máximo ${fmtNum(w.wbgt_max, 1)} °C · humedad ${fmtNum(w.humidity, 0)} % · viento ${fmtNum(w.wind_kmh, 0)} km/h · sol ${fmtNum(w.solar, 0)} W/m²`;
+      } } } },
+      scales: { y: { title: { display: true, text: "°C" } } },
+    },
+  });
+}
+
+// Estado de la búsqueda del tiempo; mientras trabaja, se vuelve a mirar y al acabar se refresca el historial.
+async function checkWeather(st) {
+  if (document.body.classList.contains("viewer")) return;
+  clearTimeout(weatherTimer);
+  if (!st) {
+    const resp = await fetch("/api/weather");
+    if (!resp.ok) return;
+    st = await resp.json();
+  }
+  $("#weatherOff").classList.toggle("hidden", st.enabled);
+  $("#weatherOffBtn").classList.toggle("hidden", !st.enabled);
+  const missing = st.total - st.with_weather;
+  $("#weatherStatus").textContent = !st.enabled ? ""
+    : st.running ? `⏳ Leyendo de dónde saliste y buscando el tiempo que hacía… (${st.read} de ${st.to_read} sesiones; la primera vez tarda unos minutos)`
+    : `${st.error ? "❌ " + st.error + " " : ""}WBGT en ${st.with_weather} de ${st.total} sesiones.`
+      + (st.no_place ? ` ${st.no_place} no tienen GPS o su archivo original, así que no se sabe dónde fueron.` : "")
+      + (missing > st.no_place && !st.error ? " Las más recientes pueden tardar unas horas en tener datos." : "");
+  if (st.running) weatherTimer = setTimeout(async () => {
+    const next = await (await fetch("/api/weather")).json();
+    if (next.running) checkWeather(next); else loadHistory();
+  }, 2500);
+}
+
+async function switchWeather(enabled) {
+  const resp = await fetch("/api/weather", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled }),
+  });
+  const st = await resp.json();
+  if (!resp.ok) throw new Error(st.error || "No se pudo cambiar.");
+  await checkWeather(st);
+}
+$("#weatherOnBtn").addEventListener("click", e => withBusy(e.currentTarget, "⏳ Activando…", () => switchWeather(true).catch(err => showError(err.message))));
+$("#weatherOffBtn").addEventListener("click", () => switchWeather(false).catch(err => showError(err.message)));
+
+$("#wbgtForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const box = $("#wbgtResult");
+  try {
+    const resp = await fetch("/api/wbgt", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(Object.fromEntries(new FormData(e.target))),
+    });
+    const r = await resp.json();
+    if (!resp.ok) throw new Error(r.error || "No se pudo calcular.");
+    const loss = r.loss_pct[1] < 0.1
+      ? "El calor no debería frenarte: no llega a 15 °C de WBGT."
+      : `Pérdida de ritmo en corredores de élite: ${fmtNum(r.loss_pct[0], 1)}–${fmtNum(r.loss_pct[1], 1)} %`
+        + (r.loss_s_km ? ` (a tu ritmo, ${r.loss_s_km[0]}–${r.loss_s_km[1]} s/km)` : "")
+        + ". Si eres corredor popular, cuenta con más: es el mínimo razonable.";
+    box.innerHTML = `<p><span class="heat-dot heat-${escHtml(r.level.key)}"></span><b>WBGT ${fmtNum(r.wbgt, 1)} °C · ${escHtml(r.level.name)}</b></p>
+      <p class="small">0,7 × ${fmtNum(r.wet, 1)} (húmeda) + 0,2 × ${fmtNum(r.globe, 1)} (globo) + 0,1 × ${fmtNum(r.dry, 1)} (seca)</p>
+      <p>${escHtml(r.level.advice)} ${escHtml(loss)}</p>`;
+  } catch (err) {
+    box.textContent = "❌ " + err.message;
+  }
+});
 
 /* ---------------- Cinta de correr ---------------- */
 const RUNNING_SPORTS = ["running", "walking", "hiking", "trail_running", "track_running"];
@@ -1227,6 +1313,8 @@ async function loadHistory() {
   renderLoadCharts(load);
   renderCriticalPowerHistory(cpHistory);
   renderHrvTrend(hrvTrend);
+  renderHeatChart(sessions);
+  checkWeather().catch(() => {});
 }
 
 const MONTH_COLORS = ["#d1d5db", "#a5b4fc", "#818cf8", "#6366f1", "#4f46e5", "#059669"];
@@ -1347,7 +1435,7 @@ function renderHistoryTable(sessions) {
   table.innerHTML = `
     <thead><tr>
       <th></th><th>Fecha</th><th></th><th class="wide-only">Archivo</th><th class="wide-only">Deporte</th><th class="treadmill-col" title="Marca las sesiones hechas en cinta">Cinta</th><th>Duración</th><th>Distancia</th>
-      <th>FC media</th><th>Potencia media</th><th>Eficiencia</th><th>HRV</th><th>TSS</th><th>IF</th><th>Desacople</th><th></th><th></th><th></th>
+      <th>FC media</th><th>Potencia media</th><th>Eficiencia</th><th>HRV</th><th>TSS</th><th>IF</th><th>Desacople</th><th title="Calor medio de la sesión: índice WBGT">WBGT</th><th></th><th></th><th></th>
     </tr></thead>
   `;
   const tbody = document.createElement("tbody");
@@ -1369,6 +1457,7 @@ function renderHistoryTable(sessions) {
       <td title="${escHtml(s.tss_method || "")}">${s.tss_estimate ? fmtNum(s.tss_estimate, 0) : "-"}</td>
       <td>${s.intensity_factor ? fmtNum(s.intensity_factor, 2) : "-"}</td>
       <td>${s.decoupling_pct != null ? fmtNum(s.decoupling_pct, 1) + " %" : "-"}</td>
+      <td>${s.weather && !s.is_treadmill ? `<span class="heat-dot heat-${heatLevel(s.weather.wbgt)}"></span>${fmtNum(s.weather.wbgt, 0)} °C` : "-"}</td>
       <td><button data-id="${s.id}" class="btn-secondary ai-prompt-btn" title="Prompt anónimo con los datos de esta sesión para pegar en una IA">Prompt IA</button></td>
       <td><button data-id="${s.id}" class="btn-secondary coach-json-btn" title="JSON compacto para pasarle a una IA entrenadora">JSON IA</button></td>
       <td><button data-id="${s.id}" class="btn-secondary delete-session-btn">Borrar</button></td>
@@ -2084,7 +2173,11 @@ function renderIntervals(st) {
   renderWatchState();
   $all(".icu-off").forEach(el => el.classList.toggle("hidden", icuConnected));
   $all(".icu-on").forEach(el => el.classList.toggle("hidden", !icuConnected));
-  $all(".icu-badge").forEach(el => { el.textContent = icuConnected ? `✅ conectado (${st.athlete_id})` : ""; });
+  $all(".icu-badge").forEach(el => { el.textContent = icuConnected ? `✅ conectado (${[st.athlete_name, st.athlete_id].filter(Boolean).join(", ")})` : ""; });
+  $all(".icu-shared").forEach(el => {
+    el.classList.toggle("hidden", !st.shared_with);
+    el.textContent = st.shared_with ? `⚠️ Es la misma cuenta que usa ${st.shared_with}: las sesiones de los dos van al mismo calendario, con el nombre de cada uno delante. Si no es lo que quieres, pulsa «Desconectar» y conecta la cuenta de esta persona.` : "";
+  });
   $all(".day-icu").forEach(btn => {
     btn.disabled = !icuConnected;
     btn.title = icuConnected ? "Crea la sesión ese día en tu calendario de intervals.icu" : "Conecta intervals.icu (recuadro de arriba)";

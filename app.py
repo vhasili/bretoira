@@ -46,6 +46,7 @@ import session_tools
 import snapshot
 import training_plan
 import ai_prompt
+import climate
 import plan_exchange
 import intervals_client
 import mobile
@@ -84,6 +85,7 @@ REMOTE_ENDPOINTS = {
     "get_settings", "post_settings", "get_sessions", "post_session",
     "saved_session_analysis", "saved_session_coach_json", "saved_session_ai_prompt",
     "selected_sessions_ai_prompt", "general_ai_prompt", "delete_duplicate_sessions", "delete_session", "mark_treadmill",
+    "weather_status", "wbgt_calculator",
     "get_pmc", "get_plan", "plan_ai_prompt", "import_plan", "get_imported_plan", "delete_imported_plan",
     "export_plan", "intervals_status", "plan_to_intervals", "get_load", "start_load_recompute",
     "load_recompute_status", "get_critical_power", "get_hrv_trend",
@@ -417,6 +419,8 @@ def parse_fit(file_stream, filename):
     # si la habías marcado como cinta (o corregido su distancia), se respeta
     saved = next((s for s in saved_sessions if _same_activity_start(s, session_summary)), {})
     session_summary.update({k: saved.get(k) for k in treadmill.MARK_FIELDS if k != "sub_sport"})
+    session_summary["weather_point"] = climate.start_point(record_series) or {}
+    session_summary["weather"] = saved.get("weather")
     treadmill.apply(session_summary)
     treadmill.scale_records(record_series, treadmill.distance_factor(session_summary))
     # Carga (TSS) e intensidad (IF): con tus umbrales o, si no los cargaste,
@@ -924,7 +928,35 @@ def post_settings():
 
 @app.route("/api/sessions", methods=["GET"])
 def get_sessions():
+    climate.start(_read_local)  # completa el WBGT de las nuevas, si está activado
     return jsonify(db.list_sessions())
+
+
+def _read_local(session):
+    """La sesión leída de su archivo, solo si está en este ordenador."""
+    return session_tools.load_full_result(session, _parse_upload)[0]
+
+
+@app.route("/api/weather", methods=["GET"])
+def weather_status():
+    return jsonify(climate.status())
+
+
+@app.route("/api/weather", methods=["POST"])
+def weather_switch():
+    """Activa o desactiva pedir a Open-Meteo el tiempo de las sesiones."""
+    on = (request.get_json(silent=True) or {}).get("enabled") is True
+    db.save_settings({"weather_enabled": "1" if on else ""})
+    climate.start(_read_local, force=True)
+    return jsonify(climate.status())
+
+
+@app.route("/api/wbgt", methods=["POST"])
+def wbgt_calculator():
+    try:
+        return jsonify(climate.calculate(request.get_json(silent=True) or {}))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
 
 
 @app.route("/api/sessions", methods=["POST"])
@@ -955,6 +987,7 @@ def _refresh_old_json(result, session, sessions):
     """Los JSON exportados antes traen su análisis ya hecho, sin saber nada de
     la cinta: si la sesión lo es, se ajusta aquí (parse_fit ya lo hace solo)."""
     summary = result["session_summary"]
+    summary["weather"] = session.get("weather")
     if not treadmill.is_treadmill(session) or summary.get("is_treadmill"):
         return
     summary.update({k: session.get(k) for k in (*treadmill.MARK_FIELDS, "tss_estimate", "intensity_factor", "tss_method")})
@@ -1226,19 +1259,24 @@ def _plan_for(source, variants):
 
 @app.route("/api/intervals/status")
 def intervals_status():
-    return jsonify(intervals_client.status())
+    return jsonify(_intervals_state())
+
+
+def _intervals_state():
+    # desde el móvil no se dicen los nombres de los demás usuarios
+    return {**intervals_client.status(), "shared_with": None if _is_remote() else intervals_client.shared_with()}
 
 
 @app.route("/api/intervals/key", methods=["POST"])
 def intervals_save_key():
     payload = request.get_json(silent=True) or {}
     try:
-        saved = intervals_client.save(payload.get("key"), payload.get("athlete_id"))
+        intervals_client.save(payload.get("key"), payload.get("athlete_id"))
     except intervals_client.IntervalsError as e:
         return jsonify({"error": str(e)}), 400
     if garmin_sync.connection() == "intervals":
         garmin_sync.sync_in_background(_parse_upload)  # primera sincronización
-    return jsonify(saved)
+    return jsonify(_intervals_state())
 
 
 @app.route("/api/intervals/key", methods=["DELETE"])
@@ -1256,6 +1294,9 @@ def plan_to_intervals():
     plan = _plan_for(payload.get("source"), variants)
     target = payload.get("target") if payload.get("target") in intervals_client.TARGETS else "auto"
     days = [d for d in plan.get("days", []) if d.get("steps")]
+    if not days:
+        return jsonify({"error": f"{users.get(users.current())['name']} todavía no tiene un plan que enviar: elige su objetivo "
+                                 "en la pestaña del plan y guárdalo, o importa un plan de la IA."}), 400
     if payload.get("date") != "all":
         days = [d for d in days if d["date"] == payload.get("date")]
     today = datetime.date.today().isoformat()

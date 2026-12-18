@@ -35,6 +35,7 @@ general (historial + objetivo).
 from datetime import date, timedelta
 
 import analysis
+import climate
 import session_tools
 import training_plan
 import treadmill
@@ -151,11 +152,12 @@ def _session_row(s):
         _pace(s.get("distance_m"), s.get("duration_s")), _f(s.get("avg_hr"), 0), _f(s.get("avg_power"), 0),
         _f(s.get("normalized_power"), 0), _f(s.get("avg_cadence_total"), 0), _f(s.get("avg_stance_time"), 0),
         _f(s.get("tss_estimate"), 0), _f(s.get("intensity_factor"), 2), _f(s.get("decoupling_pct"), 1),
+        _f((climate.of(s) or {}).get("wbgt"), 0),
     ]
 
 
 SESSION_HEADERS = ["Fecha", "Deporte", "Km", "Min", "Ritmo /km", "FC media", "Pot. media W", "Pot. norm. W",
-                   "Cadencia", "GCT ms", "TSS", "IF", "Desacople %"]
+                   "Cadencia", "GCT ms", "TSS", "IF", "Desacople %", "WBGT °C"]
 
 
 TREADMILL_TABLE_NOTE = ("Nota: en las sesiones «en cinta» (interior) la potencia, el ritmo y el GCT no son comparables con los de "
@@ -231,6 +233,10 @@ def _session_detail(result, session, level="##", include_series=True):
         ("HRV (RMSSD) durante la sesión", _f(s.get("hrv_rmssd_ms"), 1, " ms")),
         ("TSS estimado / factor de intensidad", f"{_f(s.get('tss_estimate'), 0)} / {_f(s.get('intensity_factor'), 2)}"),
     ]
+    w = climate.of(s)
+    if w:
+        summary.append(("Calor (WBGT medio / máximo; estimado para la zona)", f"{_f(w['wbgt'], 1)} / {_f(w['wbgt_max'], 1)} °C "
+                        f"(aire {_f(w['dry'], 0)} °C, humedad {_f(w['humidity'], 0)} %, viento {_f(w['wind_kmh'], 0)} km/h, sol {_f(w['solar'], 0)} W/m²)"))
     if treadmill.is_treadmill(s):
         incline = s.get("treadmill_incline_pct")
         summary.insert(2, ("Cinta", f"inclinación {_f(incline, 1, ' %') if incline is not None else 'no indicada'}; distancia "

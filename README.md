@@ -14,6 +14,7 @@ Corre **en tu ordenador**: tus archivos se analizan en local y no se suben a nin
 
 - **Análisis de cada sesión**: mapa, gráficos (FC, potencia, ritmo, cadencia corregida, altitud, tiempo de contacto, oscilación vertical, zancada, eficiencia aeróbica), zonas de pulso y de potencia, curva de potencia, vueltas y todos los datos del archivo en tablas. Incluye una **explicación en lenguaje claro** de la sesión.
 - **Historial y carga**: TSS, forma (CTL), fatiga (ATL), frescura (TSB), ACWR, rampa, monotonía y strain, volumen semanal, distribución de intensidad (80/20), Potencia Crítica y su evolución, curva de potencia actual, HRV, desacople aeróbico y deriva del tiempo de contacto.
+- **Calor (WBGT)**: el estrés térmico real de cada sesión (temperatura, humedad, viento y sol), con su nivel de riesgo y una calculadora para tus carreras.
 - **Sesiones en cinta**: se reconocen o las marcas tú, y dejan de mezclarse con lo que corres fuera.
 - **Plan de entrenamiento**: según tu carrera objetivo (maratón, media, 10K, rápida o trail), la fecha, el tiempo que buscas, tus días disponibles y tu estado actual. Bretoira te propone los próximos 7 días, o le pides a una IA un plan de varias semanas y lo importas. Cada sesión viene en tramos con duración, ritmo y potencia, y se envía al **calendario de Garmin a través de intervals.icu**, desde donde llega a tu reloj.
 - **En el móvil**: app para Android que guarda tus sesiones y funciona sin el ordenador y sin internet. También desde el navegador (Android y iPhone), en el wifi de casa o con Tailscale.
@@ -167,6 +168,24 @@ En qué se basa (estudios consultados en PubMed):
 
 Por eso Bretoira no inventa un factor para convertir la potencia o la técnica. El «ritmo equivalente fuera» es un margen orientativo, calculado con la ecuación de carrera del ACSM, y no entra en ninguna estadística.
 
+### Calor: índice WBGT
+
+El **WBGT** (temperatura de globo y bulbo húmedo) mide el estrés térmico real al correr, juntando temperatura, humedad, viento y radiación solar:
+
+**WBGT = 0,7 × T húmeda + 0,2 × T globo + 0,1 × T seca**
+
+| WBGT | Nivel (bandera) | Qué hacer |
+|---|---|---|
+| < 18 °C | Bajo (verde) | Seguro para la mayoría |
+| 18–23 °C | Moderado (amarilla) | Bajar un poco el ritmo objetivo, cuidar la hidratación |
+| 23–28 °C | Alto (roja) | Sin aclimatar o con patologías previas, bajar mucho la intensidad |
+| > 28 °C | Extremo (negra) | Se recomienda suspender sesiones intensas y carreras |
+
+- **Cómo se activa**: Historial → **7. Calor** → **«Activar el WBGT de mis sesiones»**. Está apagado por defecto, y cada usuario decide el suyo, porque hay que pedir el tiempo a [Open-Meteo](https://open-meteo.com/) (datos con licencia [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). Se envían la fecha, el punto de salida redondeado a unos 10 km y la altitud redondeada.
+- **Dónde se ve**: en el resumen y la explicación de cada sesión, en la tabla y el gráfico del historial, y en los datos para la IA. La **calculadora** sirve para una carrera futura y no usa internet.
+- **Cuánto frena**: en 1258 carreras de élite, el mejor rendimiento se dio entre 7,5 y 15 °C de WBGT; fuera de ahí se perdió un 0,3–0,4 % por grado ([Mantzios y otros, 2022](https://doi.org/10.1249/MSS.0000000000002769)). Los corredores más lentos pierden más ([Ely y otros, 2007](https://doi.org/10.1249/mss.0b013e31802d3aba)). Estudios consultados en PubMed.
+- **Límites**: la temperatura de globo y la húmeda se estiman con el modelo de [Liljegren y otros, 2008](https://doi.org/10.1080/15459620802310770), con el tiempo de la zona, no el de tu calle. Las sesiones en cinta o sin GPS no llevan WBGT. Es una orientación, no un aviso médico.
+
 ### Plan de entrenamiento
 
 Todo está en la pestaña **🗓️ Plan de entrenamiento**.
@@ -198,8 +217,10 @@ Bretoira  →  intervals.icu  →  Garmin Connect  →  tu reloj
 
 1. Crea tu cuenta en intervals.icu.
 2. En **Settings → Connections**, conecta **Garmin** (o tu marca, si lo admite: mira la tabla de [Elegir tu reloj](#elegir-tu-reloj-garmin-apple-watch-polar-suunto-coros)) y activa la subida de **entrenamientos planificados** (planned workouts).
-3. En **Settings → Developer Settings**, copia tu **API Key** y tu **Athlete ID** (empieza por «i»).
-4. En Bretoira, abre **«📅 Enviar al calendario del reloj (con intervals.icu)»** en la pestaña del plan, pega los dos datos y pulsa **Conectar**. La clave se comprueba con intervals.icu y se guarda cifrada en `data/`.
+3. En **Settings → Developer Settings**, copia tu **API Key**.
+4. En Bretoira, abre **«📅 Enviar al calendario del reloj (con intervals.icu)»** en la pestaña del plan, pégala y pulsa **Conectar**. El Athlete ID puede quedar vacío: solo hace falta si eres entrenador y la clave es de otra cuenta. La clave se comprueba con intervals.icu y se guarda cifrada en `data/`.
+
+**Con varios usuarios**, cada uno conecta **su** cuenta con su propia clave: elige antes su nombre arriba, en «Usuario». Las sesiones van al calendario del dueño de la clave. Si dos usuarios usan la misma cuenta, Bretoira avisa y pone el nombre de cada uno delante, para que no se pisen.
 
 **Uso:**
 
@@ -231,7 +252,7 @@ El prompt lleva **solo datos y métricas** (no las conclusiones de Bretoira) y e
 - La app de Android guarda la copia en su carpeta privada, sin claves de Garmin ni de intervals.icu, y fuera de las copias de seguridad de Google. Solo se conecta a direcciones de red local o Tailscale y, para el fondo del mapa, a OpenStreetMap.
 - Las contraseñas para entrar desde el móvil están en `data/acceso.json`, solo como resumen (scrypt): no se pueden leer.
 - **`data/` nunca se sube a GitHub** (está en `.gitignore`). Si compartes la carpeta del programa por otro medio, borra antes `data/`.
-- Bretoira solo se conecta a internet para hablar con Garmin Connect y con intervals.icu (si los configuras) y para cargar el fondo del mapa (OpenStreetMap). Las fuentes y las librerías de gráficos van incluidas en el programa.
+- Bretoira solo se conecta a internet para hablar con Garmin Connect y con intervals.icu (si los configuras), con Open-Meteo (solo si activas el WBGT: fecha, salida redondeada a unos 10 km y altitud redondeada; sus registros se borran a los 90 días) y para cargar el fondo del mapa (OpenStreetMap). Las fuentes y las librerías de gráficos van incluidas en el programa.
 
 ---
 
@@ -255,6 +276,7 @@ bretoira/
 ├── app.py                 ← servidor local (Flask) y lectura de archivos .fit
 ├── analysis.py            ← métricas: potencia, CP, zonas, TSS, carga y fatiga
 ├── session_tools.py       ← sesiones guardadas: explicación y JSON para IA
+├── climate.py             ← calor: índice WBGT y tiempo de cada sesión
 ├── treadmill.py           ← sesiones en cinta: marca y ajustes
 ├── training_plan.py       ← plan de 7 días y exportación a Garmin
 ├── ai_prompt.py           ← prompts anonimizados para IA
