@@ -617,7 +617,20 @@ def build_session_summary(messages, record_series, source_file, sport, power_cur
         "device_threshold_hr": device["threshold_hr"],
         "device_ftp": device["ftp"],
         "decoupling_pct": decoupling["pct"] if decoupling else None,
+        "rpe": device_rpe(messages),
+        "device_sex": next((v for m in _find_messages(messages, "user_profile")
+                            if (v := _field(m, "gender")) in TRIMP_K), None),
     }
+
+
+def device_rpe(messages):
+    """Esfuerzo percibido que apuntaste en el reloj al terminar. Garmin lo
+    guarda multiplicado por 10 en el campo 193 de la sesión (workout_rpe)."""
+    for m in _find_messages(messages, "session"):
+        v = _to_float(_field(m, "workout_rpe")) or _to_float(_field(m, "unknown_193"))
+        if v and 10 <= v <= 100:
+            return round(v / 10)
+    return None
 
 
 def device_thresholds(messages):
@@ -683,8 +696,24 @@ def athlete_thresholds_for(summary, settings):
         "ftp": ftp, "ftp_source": ftp_src,
         "max_hr": max_hr, "max_hr_source": max_src,
         "rest_hr": rest_hr, "rest_hr_source": rest_src,
-        "threshold_hr": _to_float(summary.get("device_threshold_hr")),
+        "threshold_hr": _to_float(settings.get("threshold_hr")) or _to_float(summary.get("device_threshold_hr")),
+        "threshold_hr_source": "configuración" if _to_float(settings.get("threshold_hr")) else "reloj",
     }
+
+
+TRIMP_K = {"male": 1.92, "female": 1.67}
+
+
+def compute_trimp(summary, settings):
+    """TRIMP de Banister: minutos x FCr x 0,64 x e^(k x FCr), con
+    FCr = (FC media - reposo) / (FC máx. - reposo) y k según el sexo."""
+    th = athlete_thresholds_for(summary, settings)
+    hr, rest, top, secs = summary.get("avg_hr"), th["rest_hr"], th["max_hr"], summary.get("duration_s")
+    if not (hr and rest and top and secs) or top <= rest:
+        return None
+    ratio = max(0.0, min(1.0, (hr - rest) / (top - rest)))
+    k = TRIMP_K.get(settings.get("sex") or summary.get("device_sex"), TRIMP_K["male"])
+    return round(secs / 60 * ratio * 0.64 * math.exp(k * ratio), 1)
 
 
 def compute_load(summary, settings):
@@ -722,12 +751,10 @@ def compute_load(summary, settings):
         intensity = max(0.0, (avg_hr - rest_hr) / (lthr - rest_hr))
         return {"tss": round(hours * intensity ** 2 * 100, 1),
                 "intensity_factor": round(intensity, 3),
-                "tss_method": f"pulso (FC umbral {lthr:.0f} lpm del reloj)"}
+                "tss_method": f"pulso (FC umbral {lthr:.0f} lpm, {th['threshold_hr_source']})"}
 
-    max_hr = th["max_hr"]
-    if avg_hr and rest_hr and max_hr and max_hr > rest_hr:
-        hr_ratio = max(0.0, min(1.0, (avg_hr - rest_hr) / (max_hr - rest_hr)))
-        trimp = duration_s / 60.0 * hr_ratio * 0.64 * math.exp(1.92 * hr_ratio)
+    trimp = compute_trimp(summary, settings)
+    if trimp is not None:
         return {"tss": round(trimp * 1.2, 1), "intensity_factor": None,
                 "tss_method": "pulso (TRIMP con FC máx./reposo)"}
     return by_power
@@ -788,9 +815,13 @@ def compute_training_load(sessions, until=None):
       monotony  Monotonía (Foster): media / desviación del TSS diario de los
                 últimos 7 días. >2 = semana muy repetitiva, sin días suaves.
       strain    Strain (Foster): TSS de los últimos 7 días x monotonía.
+      trimp*    Lo mismo con la carga por pulso (TRIMP de Banister) en lugar del
+                TSS. Su TSB es CTL - ATL del mismo día, al acabar el día.
     """
-    daily = {}
+    daily, daily_trimp = {}, {}
     for s in sessions:
+        if s.get("trimp") is not None and (d := _local_day(s.get("activity_date"))):
+            daily_trimp[d] = daily_trimp.get(d, 0) + s["trimp"]
         day, tss = _local_day(s.get("activity_date")), s.get("tss_estimate")
         if day is None or tss is None:
             continue
@@ -800,7 +831,7 @@ def compute_training_load(sessions, until=None):
 
     start = min(daily)
     end = max(max(daily), until or datetime.now().date())
-    ctl = atl = 0.0
+    ctl = atl = t_ctl = t_atl = 0.0
     out, history_ctl, last7 = [], [], []
     day = start
     while day <= end:
@@ -808,6 +839,9 @@ def compute_training_load(sessions, until=None):
         tsb = ctl - atl  # frescura con la que llegas a este día
         ctl += (tss - ctl) / 42
         atl += (tss - atl) / 7
+        trimp = daily_trimp.get(day, 0.0)
+        t_ctl += (trimp - t_ctl) / 42
+        t_atl += (trimp - t_atl) / 7
         history_ctl.append(ctl)
         last7 = (last7 + [tss])[-7:]
         mean7 = sum(last7) / len(last7)
@@ -826,6 +860,8 @@ def compute_training_load(sessions, until=None):
             "monotony": round(monotony, 2) if monotony is not None else None,
             "strain": round(sum(last7) * monotony) if monotony is not None else None,
             "tss_7d": round(sum(last7)),
+            **({"trimp": round(trimp, 1), "trimp_ctl": round(t_ctl, 1), "trimp_atl": round(t_atl, 1),
+                "trimp_tsb": round(t_ctl - t_atl, 1)} if daily_trimp else {}),
         })
         day += timedelta(days=1)
     return out

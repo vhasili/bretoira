@@ -552,6 +552,8 @@ function renderResults(data) {
 
   renderSummary(data);
   renderTreadmillBox(data);
+  $("#rpeSelect").value = (data.session_summary || {}).rpe || "";
+  $("#rpeStatus").textContent = "";
   renderMap(data);
   renderChart(data);
   renderZones(data);
@@ -583,7 +585,10 @@ function renderSummary(data) {
     [s.w_prime_kj ? fmtNum(s.w_prime_kj, 1) + " kJ" : "-", "W' (reserva anaeróbica)"],
     [s.tss_estimate ? fmtNum(s.tss_estimate, 0) : "-", "TSS (carga)"],
     [s.intensity_factor ? fmtNum(s.intensity_factor, 2) : "-", "Factor de intensidad (IF)"],
+    [s.trimp ? fmtNum(s.trimp, 0) : "-", "TRIMP (carga por pulso)"],
+    [s.rpe ? `${s.rpe}/10` : "-", "Esfuerzo percibido (RPE)"],
     [s.decoupling_pct != null ? fmtNum(s.decoupling_pct, 1) + " %" : "-", "Desacople aeróbico"],
+    ...((data.threshold_analysis || {}).decoupling_pace_pct != null ? [[fmtNum(data.threshold_analysis.decoupling_pace_pct, 1) + " %", "Desacople por ritmo"]] : []),
     ...(s.weather && !s.is_treadmill ? [[`<span class="heat-dot heat-${heatLevel(s.weather.wbgt)}"></span>${fmtNum(s.weather.wbgt, 1)} °C`, "Calor (WBGT)"]] : []),
     [lc ? fmtNum(lc.ctl, 0) : "-", "Forma ese día (CTL)"],
     [lc ? fmtNum(lc.atl, 0) : "-", "Fatiga ese día (ATL)"],
@@ -615,8 +620,8 @@ function fmtDistance(meters) {
 }
 
 /* ---------------- Calor (WBGT) ---------------- */
-const heatLevel = w => (w < 18 ? "green" : w < 23 ? "yellow" : w < 28 ? "red" : "black");
-const HEAT_COLORS = { green: "#4ade80", yellow: "#facc15", red: "#ef4444", black: "#6b21a8" };
+const heatLevel = w => (w < 10 ? "cold" : w < 15 ? "green" : w < 18 ? "lime" : w < 22 ? "yellow" : w < 28 ? "red" : "black");
+const HEAT_COLORS = { cold: "#60a5fa", lime: "#bef264", green: "#4ade80", yellow: "#facc15", red: "#ef4444", black: "#6b21a8" };
 let weatherTimer = null;
 
 function renderHeatChart(sessions) {
@@ -686,11 +691,10 @@ $("#wbgtForm").addEventListener("submit", async e => {
     });
     const r = await resp.json();
     if (!resp.ok) throw new Error(r.error || "No se pudo calcular.");
-    const loss = r.loss_pct[1] < 0.1
-      ? "El calor no debería frenarte: no llega a 15 °C de WBGT."
-      : `Pérdida de ritmo en corredores de élite: ${fmtNum(r.loss_pct[0], 1)}–${fmtNum(r.loss_pct[1], 1)} %`
-        + (r.loss_s_km ? ` (a tu ritmo, ${r.loss_s_km[0]}–${r.loss_s_km[1]} s/km)` : "")
-        + ". Si eres corredor popular, cuenta con más: es el mínimo razonable.";
+    const adj = r.level.adjust_pct;
+    const loss = !adj ? "Con este calor no se corrige el ritmo: se cambia la sesión."
+      : adj[1] === 0 ? "No hace falta ajustar el ritmo."
+      : `Ajuste orientativo: ${adj[0]}–${adj[1]} % más lento` + (r.adjusted_pace ? `, es decir, entre ${r.adjusted_pace[0]} y ${r.adjusted_pace[1]} min/km.` : ".");
     box.innerHTML = `<p><span class="heat-dot heat-${escHtml(r.level.key)}"></span><b>WBGT ${fmtNum(r.wbgt, 1)} °C · ${escHtml(r.level.name)}</b></p>
       <p class="small">0,7 × ${fmtNum(r.wet, 1)} (húmeda) + 0,2 × ${fmtNum(r.globe, 1)} (globo) + 0,1 × ${fmtNum(r.dry, 1)} (seca)</p>
       <p>${escHtml(r.level.advice)} ${escHtml(loss)}</p>`;
@@ -726,6 +730,88 @@ async function postTreadmill(id, body) {
   return result;
 }
 
+// El id de la sesión abierta; si aún no está en el historial, la guarda antes.
+async function ensureSaved(data) {
+  if (data.saved_session_id) return data.saved_session_id;
+  const resp = await fetch("/api/sessions", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data.session_summary),
+  });
+  const saved = await resp.json();
+  if (!resp.ok) throw new Error(saved.error || "No se pudo guardar la sesión.");
+  return saved.id;
+}
+
+async function reopenSession(id, data) {
+  const resp = await fetch(`/api/sessions/${id}/analysis`);
+  const fresh = await resp.json();
+  if (!resp.ok) throw new Error(fresh.error || "No se pudo volver a abrir la sesión.");
+  if (currentData !== data) return false;   // entretanto abriste otra
+  currentData = fresh;
+  renderResults(fresh);
+  return true;
+}
+
+$("#rpeSelect").addEventListener("change", async e => {
+  const data = currentData, select = e.target, status = $("#rpeStatus"), rpe = select.value;
+  if (!data) return;
+  select.disabled = true;
+  status.textContent = "Guardando…";
+  try {
+    const id = await ensureSaved(data);
+    const resp = await fetch(`/api/sessions/${id}/rpe`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rpe }),
+    });
+    const result = await resp.json();
+    if (!resp.ok) throw new Error(result.error || "No se pudo guardar.");
+    if (await reopenSession(id, data)) status.textContent = "✅ Guardado";
+    await loadHistory();
+  } catch (err) {
+    if (currentData === data) select.value = (data.session_summary || {}).rpe || "";
+    status.textContent = "❌ " + err.message;
+  } finally {
+    select.disabled = false;
+  }
+});
+
+/* ---------------- Ritmo umbral ---------------- */
+function renderThreshold(a) {
+  const show = !!a && (a.zones.length || a.blocks.length || a.heat_conditioned);
+  $("#thresholdPanel").classList.toggle("hidden", !show);
+  if (!show) return;
+  $("#thresholdIntro").textContent = a.pace
+    ? `Tu ritmo umbral: ${a.pace} min/km ${a.pace_source === "tuyo" ? "(el de tu configuración)" : "(estimado con tu potencia; pon el tuyo en Historial → Tu configuración si lo conoces)"}`
+      + (a.threshold_hr ? ` · FC de umbral: ${fmtNum(a.threshold_hr, 0)} lpm.` : ".")
+    : "Todavía no hay datos para estimar tu ritmo umbral: ponlo en Historial → Tu configuración.";
+  $("#heatTag").classList.toggle("hidden", !a.heat_conditioned);
+  const sug = a.suggestion;
+  $("#thresholdSuggestion").classList.toggle("hidden", !sug);
+  if (sug) $("#thresholdSuggestion span").textContent = `${sug.direction === "faster" ? "📈" : "📉"} Propuesta: ${sug.pace} min/km, porque ${sug.reason}.`;
+  const total = a.zones.reduce((n, z) => n + z.seconds, 0);
+  $("#thresholdZones").innerHTML = !a.zones.length ? "" : `<table class="data-table"><thead><tr><th>Zona</th><th>Ritmo /km</th><th>Techo de pulso</th><th>Tiempo</th><th>Por encima del techo</th></tr></thead><tbody>${
+    a.zones.map(z => `<tr><td>${escHtml(z.label)}</td><td>${escHtml(z.pace)}</td><td>${z.hr_ceiling ? z.hr_ceiling + " lpm" : "-"}</td>
+      <td>${fmtDuration(z.seconds)}${total ? ` (${fmtNum(z.seconds / total * 100, 0)} %)` : ""}</td><td>${z.over_ceiling_pct != null ? z.over_ceiling_pct + " %" : "-"}</td></tr>`).join("")}</tbody></table>`;
+  $("#thresholdBlocks").innerHTML = !a.blocks.length ? "" : `<h4>Tramos a ritmo constante</h4><table class="data-table"><thead><tr><th>Tramo</th><th>Ritmo /km</th><th>Pulso 1ª → 2ª mitad</th><th>Resultado</th></tr></thead><tbody>${
+    a.blocks.map(b => `<tr><td>${fmtDistance(b.distance_m)}</td><td>${escHtml(b.pace)}</td><td>${b.hr_first} → ${b.hr_second} (${b.diff > 0 ? "+" : ""}${b.diff})</td>
+      <td>${b.tests_threshold ? escHtml(b.state_text) : b.hilly ? "Con cuestas: no sirve de prueba" : "Lejos de tu umbral: no sirve de prueba"}</td></tr>`).join("")}</tbody></table>`;
+}
+
+$("#useThresholdBtn").addEventListener("click", e => withBusy(e.currentTarget, "⏳", async () => {
+  const data = currentData;
+  try {
+    const resp = await fetch("/api/settings", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ threshold_pace: data.threshold_analysis.suggestion.pace }),
+    });
+    const saved = await resp.json();
+    if (!resp.ok) throw new Error(saved.error || "No se pudo guardar.");
+    await loadSettings();
+    await reopenSession(await ensureSaved(data), data);
+    await Promise.all([loadHistory(), loadPlan()]);   // zonas y ritmos del plan, ya con el nuevo umbral
+  } catch (err) {
+    showError(err.message);
+  }
+}));
+
 // Guarda la marca de la sesión abierta (si aún no está en el historial, la
 // guarda antes) y vuelve a cargarla con los valores ya ajustados.
 async function saveTreadmill(body) {
@@ -736,22 +822,9 @@ async function saveTreadmill(body) {
   controls.forEach(c => { c.disabled = true; });
   status.textContent = "Recalculando…";
   try {
-    let id = data.saved_session_id;
-    if (!id) {
-      const resp = await fetch("/api/sessions", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data.session_summary),
-      });
-      const saved = await resp.json();
-      if (!resp.ok) throw new Error(saved.error || "No se pudo guardar la sesión.");
-      id = saved.id;
-    }
+    const id = await ensureSaved(data);
     await postTreadmill(id, body);
-    const resp = await fetch(`/api/sessions/${id}/analysis`);
-    const fresh = await resp.json();
-    if (!resp.ok) throw new Error(fresh.error || "No se pudo volver a abrir la sesión.");
-    if (currentData === data) {   // por si entretanto abriste otra
-      currentData = fresh;
-      renderResults(fresh);
+    if (await reopenSession(id, data)) {
       status.textContent = body.treadmill ? "✅ Guardada como sesión en cinta." : "✅ Vuelve a contar como carrera al aire libre.";
     }
     await loadHistory();
@@ -928,6 +1001,7 @@ function renderChart(data) {
 /* ---------------- Zonas (FC y potencia) ---------------- */
 function renderZones(data) {
   $("#zonesContent").classList.remove("hidden");
+  renderThreshold(data.threshold_analysis);
 
   if (hrZonesChartInstance) { hrZonesChartInstance.destroy(); hrZonesChartInstance = null; }
   if (powerZonesChartInstance) { powerZonesChartInstance.destroy(); powerZonesChartInstance = null; }
@@ -1261,6 +1335,9 @@ async function loadSettings() {
     $("#settingMaxHr").value = currentSettings.max_hr || "";
     $("#settingRestHr").value = currentSettings.rest_hr || "";
     $("#settingPowerWindow").value = currentSettings.power_window_days || "";
+    $("#settingThresholdPace").value = currentSettings.threshold_pace || "";
+    $("#settingThresholdHr").value = currentSettings.threshold_hr || "";
+    $("#settingSex").value = currentSettings.sex || "";
   } catch (err) {
     console.error("No se pudo cargar la configuración", err);
   }
@@ -1272,14 +1349,20 @@ $("#saveSettingsBtn").addEventListener("click", async () => {
     max_hr: $("#settingMaxHr").value || null,
     rest_hr: $("#settingRestHr").value || null,
     power_window_days: $("#settingPowerWindow").value || null,
+    threshold_pace: $("#settingThresholdPace").value || null,
+    threshold_hr: $("#settingThresholdHr").value || null,
+    sex: $("#settingSex").value || null,
   };
   const resp = await fetch("/api/settings", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  currentSettings = await resp.json();
+  const saved = await resp.json();
+  if (!resp.ok) { showError(saved.error); errorBox.scrollIntoView({ behavior: "smooth" }); return; }
+  currentSettings = saved;
   loadHistory();
+  loadPlan();
   $("#saveSettingsBtn").textContent = "✅ Guardado";
   setTimeout(() => { $("#saveSettingsBtn").textContent = "Guardar configuración"; }, 1500);
 });
@@ -1435,7 +1518,7 @@ function renderHistoryTable(sessions) {
   table.innerHTML = `
     <thead><tr>
       <th></th><th>Fecha</th><th></th><th class="wide-only">Archivo</th><th class="wide-only">Deporte</th><th class="treadmill-col" title="Marca las sesiones hechas en cinta">Cinta</th><th>Duración</th><th>Distancia</th>
-      <th>FC media</th><th>Potencia media</th><th>Eficiencia</th><th>HRV</th><th>TSS</th><th>IF</th><th>Desacople</th><th title="Calor medio de la sesión: índice WBGT">WBGT</th><th></th><th></th><th></th>
+      <th>FC media</th><th>Potencia media</th><th>Eficiencia</th><th>HRV</th><th>TSS</th><th title="Carga por pulso (Banister)">TRIMP</th><th title="Esfuerzo percibido, de 1 a 10">RPE</th><th>IF</th><th>Desacople</th><th title="Calor medio de la sesión: índice WBGT">WBGT</th><th></th><th></th><th></th>
     </tr></thead>
   `;
   const tbody = document.createElement("tbody");
@@ -1455,6 +1538,8 @@ function renderHistoryTable(sessions) {
       <td>${s.aerobic_efficiency_avg ? fmtNum(s.aerobic_efficiency_avg, 2) : "-"}</td>
       <td>${s.hrv_rmssd_ms ? fmtNum(s.hrv_rmssd_ms, 1) : "-"}</td>
       <td title="${escHtml(s.tss_method || "")}">${s.tss_estimate ? fmtNum(s.tss_estimate, 0) : "-"}</td>
+      <td>${s.trimp ? fmtNum(s.trimp, 0) : "-"}</td>
+      <td>${s.rpe || "-"}</td>
       <td>${s.intensity_factor ? fmtNum(s.intensity_factor, 2) : "-"}</td>
       <td>${s.decoupling_pct != null ? fmtNum(s.decoupling_pct, 1) + " %" : "-"}</td>
       <td>${s.weather && !s.is_treadmill ? `<span class="heat-dot heat-${heatLevel(s.weather.wbgt)}"></span>${fmtNum(s.weather.wbgt, 0)} °C` : "-"}</td>
@@ -1751,6 +1836,19 @@ function renderLoadCharts(load) {
     },
   });
 
+  historyCharts.trimp = new Chart($("#trimpChart"), {
+    data: {
+      labels,
+      datasets: [
+        { type: "line", label: "Forma (CTL)", data: series.map(p => p.trimp_ctl), borderColor: "#2563eb", backgroundColor: "#2563eb", pointRadius: 0, borderWidth: 2, tension: 0.15 },
+        { type: "line", label: "Fatiga (ATL)", data: series.map(p => p.trimp_atl), borderColor: "#dc2626", backgroundColor: "#dc2626", pointRadius: 0, borderWidth: 2, tension: 0.15 },
+        { type: "line", label: "Frescura (TSB)", data: series.map(p => p.trimp_tsb), borderColor: "#16a34a", backgroundColor: "#16a34a", pointRadius: 0, borderWidth: 2, borderDash: [4, 3], tension: 0.15 },
+        { type: "bar", label: "TRIMP del día", data: series.map(p => p.trimp || null), backgroundColor: "rgba(148,163,184,0.45)" },
+      ],
+    },
+    options: commonOpts,
+  });
+
   const weeks = load.weekly || [];
   const weekLabels = weeks.map(w => w.week);
   historyCharts.weeklyVolume = new Chart($("#weeklyVolumeChart"), {
@@ -2043,7 +2141,11 @@ function renderPlan(plan) {
     plan.zones.map(z => `<tr><td><i class="zone-dot" style="background:${z.color}"></i>${escHtml(z.label)}</td>
       <td class="num">${z.power_w[0] ? `${z.power_w[0]}–${z.power_w[1]} W` : "-"}</td>
       <td class="num">${z.pace[0] ? `${z.pace[1]}–${z.pace[0]}` : "-"}</td></tr>`).join("")
-  }</tbody></table>`;
+  }</tbody></table>` + ((plan.threshold_zones || []).length ? `
+    <h4>Las 3 zonas, desde tu ritmo umbral${a.threshold_pace ? ` (${escHtml(a.threshold_pace)} min/km, ${a.threshold_pace_source === "tuyo" ? "el tuyo" : "estimado"})` : ""}</h4>
+    <div class="table-scroll"><table class="data-table"><thead><tr><th>Zona</th><th>Ritmo /km</th><th>Techo de pulso</th><th>Para qué</th></tr></thead><tbody>${
+    plan.threshold_zones.filter(z => z.key !== "mid").map(z => `<tr><td>${escHtml(z.label)}</td><td class="num">${escHtml(z.pace)}</td><td class="num">${z.hr_ceiling ? z.hr_ceiling + " lpm" : "-"}</td><td>${escHtml(z.purpose)}</td></tr>`).join("")
+  }</tbody></table></div><p class="small">El pulso es un techo, no un objetivo: si lo pasas, afloja aunque vayas al ritmo previsto.</p>` : "");
 
   $("#planDisclaimer").textContent = plan.disclaimer || "";
 

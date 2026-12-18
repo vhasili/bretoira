@@ -42,6 +42,7 @@ import statistics
 from datetime import date, datetime, timedelta
 
 import analysis
+import threshold
 import treadmill
 
 RACE_TYPES = {
@@ -153,6 +154,14 @@ def athlete_profile(sessions, settings, window_days=42):
             (s.get("device_ftp") for s in reversed(running) if s.get("device_ftp")), None)
         cp_source = "FTP de tu configuración o del reloj"
 
+    # tu ritmo umbral, si lo has puesto, manda: de él salen todos los ritmos
+    own_pace = threshold.set_pace(settings)
+    threshold_speed = 1000 / own_pace if own_pace else cp * k if cp and k else None
+    if own_pace and cp:
+        k = threshold_speed / cp
+    device_hr = next((s.get("device_threshold_hr") for s in reversed(running) if s.get("device_threshold_hr")), None)
+    threshold_hr = analysis._to_float(settings.get("threshold_hr")) or device_hr
+
     # volumen de las últimas 4 semanas
     last28 = [s for s in running if (d := analysis._local_day(s.get("activity_date"))) and 0 <= (today - d).days < 28]
     last7 = [s for s in last28 if (today - analysis._local_day(s["activity_date"])).days < 7]
@@ -166,6 +175,10 @@ def athlete_profile(sessions, settings, window_days=42):
         "cp_w": round(cp) if cp else None,
         "cp_source": cp_source if cp else None,
         "speed_per_watt": k,
+        "threshold_speed": threshold_speed,
+        "threshold_pace": fmt_pace(threshold_speed) if threshold_speed else None,
+        "threshold_pace_source": "tuyo" if own_pace else "estimado" if threshold_speed else None,
+        "threshold_hr": threshold_hr,
         "weekly_km_avg": round(km28 / 4, 1),
         "km_last_7": round(sum((s.get("distance_m") or 0) for s in last7) / 1000, 1),
         "sessions_per_week": round(len(last28) / 4, 1),
@@ -218,8 +231,9 @@ class Builder:
     """Arma tramos con objetivos de potencia y ritmo a partir de la CP, la
     relación velocidad/potencia y el ritmo objetivo de carrera."""
 
-    def __init__(self, cp, k, race_speed, trail=False):
+    def __init__(self, cp, k, race_speed, trail=False, threshold_speed=None):
         self.cp, self.k, self.race_speed, self.trail = cp, k, race_speed, trail
+        self.v100 = threshold_speed or (cp * k if cp and k else None)   # velocidad a umbral
 
     def target(self, zone):
         z = ZONES[zone]
@@ -234,8 +248,8 @@ class Builder:
                     "pace": [fmt_pace(lo_v), fmt_pace(hi_v)]}
         lo, hi = z["pct"]
         p = (self.cp * lo, self.cp * hi) if self.cp else (None, None)
-        show_pace = self.k and self.cp and not (zone == "hill" or (self.trail and zone in ("long", "easy")))
-        v = (p[0] * self.k, p[1] * self.k) if show_pace else (None, None)
+        show_pace = self.v100 and not (zone == "hill" or (self.trail and zone in ("long", "easy")))
+        v = (self.v100 * lo, self.v100 * hi) if show_pace else (None, None)
         return {"zone": zone, "zone_label": z["label"], "color": z["color"],
                 "power_w": [round(p[0]) if p[0] else None, round(p[1]) if p[1] else None],
                 "speed_mps": [round(v[0], 3), round(v[1], 3)] if v[0] else [None, None],
@@ -532,7 +546,7 @@ def build_plan(sessions, settings, variants=None, start=None):
     start = start or (date.today() + timedelta(days=1))
     goal = goal_from_settings(settings)
     prof = athlete_profile(sessions, settings, _int(settings.get("power_window_days"), 42))
-    cp, k = prof["cp_w"], prof["speed_per_watt"]
+    cp, k, v100 = prof["cp_w"], prof["speed_per_watt"], prof["threshold_speed"]
 
     if not goal:
         return {"needs_goal": True, "athlete": prof}
@@ -543,7 +557,7 @@ def build_plan(sessions, settings, variants=None, start=None):
     phase, phase_label = phase_for(days_to_race)
 
     race_speed = goal["distance_km"] * 1000 / goal["target_s"] if goal["target_s"] else None
-    predicted = predict_race_time(goal["distance_km"], cp, k, goal["elevation_m"])
+    predicted = predict_race_time(goal["distance_km"], v100, 1, goal["elevation_m"])
     if not race_speed and predicted:
         race_speed = goal["distance_km"] * 1000 / predicted
 
@@ -636,10 +650,10 @@ def build_plan(sessions, settings, variants=None, start=None):
             layout[i] = "easy"
             run_slots -= 1
 
-    easy_speed = (cp * sum(ZONES["easy"]["pct"]) / 2 * k) if cp and k else None
-    long_speed = (cp * sum(ZONES["long"]["pct"]) / 2 * k) if cp and k else None
+    easy_speed = v100 * sum(ZONES["easy"]["pct"]) / 2 if v100 else None
+    long_speed = v100 * sum(ZONES["long"]["pct"]) / 2 if v100 else None
 
-    b = Builder(cp, k, race_speed, trail=goal["race_type"] == "trail")
+    b = Builder(cp, k, race_speed, goal["race_type"] == "trail", v100)
     scale = {"base": 0.9, "build": 1.0, "specific": 1.0, "taper": 0.6, "race_week": 0.5}[phase] * (0.8 if fatigued else 1)
     scale *= max(0.7, min(1.0, target_km / 35))  # semanas cortas: calidad más corta
     pool = quality_pool(goal["race_type"], phase)
@@ -722,6 +736,7 @@ def build_plan(sessions, settings, variants=None, start=None):
         "week": {"target_km": target_km, "planned_km": week_km, "planned_tss": round(week_tss),
                  "run_days": sum(1 for x in layout if x != "rest"), "quality_sessions": layout.count("quality")},
         "zones": zones_table,
+        "threshold_zones": threshold.zone_table(1000 / v100, prof["threshold_hr"]) if v100 else [],
         "days": days,
         "disclaimer": "Propuesta orientativa generada a partir de tus datos. Ajústala a cómo te sientes; ante dolor o molestias, descansa.",
     }

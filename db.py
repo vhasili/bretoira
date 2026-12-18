@@ -68,6 +68,9 @@ def _ensure_columns(conn):
         "treadmill": "INTEGER",  # 1 / 0 = lo marcaste tú; NULL = lo que diga el reloj
         "treadmill_distance_m": "REAL",
         "treadmill_incline_pct": "REAL",
+        "rpe": "INTEGER",         # esfuerzo percibido, 1-10 (del reloj o tuyo)
+        "trimp": "REAL",
+        "device_sex": "TEXT",     # solo para el TRIMP
         "weather": "TEXT",        # WBGT y tiempo que hacía (climate.py)
         "weather_point": "TEXT",  # salida redondeada a ~10 km; {} = sin GPS
     }
@@ -131,6 +134,7 @@ SESSION_FIELDS = [
     "device_max_hr", "device_rest_hr", "device_threshold_hr", "device_ftp",
     "intensity_factor", "tss_method", "decoupling_pct", "hr_zone_seconds",
     *treadmill.MARK_FIELDS, "weather", "weather_point",
+    "rpe", "trimp", "device_sex",
 ]
 
 JSON_FIELDS = {"hr_zone_seconds", "weather", "weather_point"}

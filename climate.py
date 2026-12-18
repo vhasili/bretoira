@@ -55,30 +55,22 @@ MAX_GROUP_DAYS = 31
 VARIABLES = ("temperature_2m", "relative_humidity_2m", "wind_speed_10m", "surface_pressure",
              "shortwave_radiation", "direct_radiation")
 
-# Mismas franjas que las banderas de carrera que se atribuyen al ACSM
+# (hasta °C, clave, nivel, ajuste de ritmo en % más lento, consejo). El ajuste es
+# orientativo; por encima de 28 °C no se corrige el ritmo: se cambia la sesión.
 LEVELS = [
-    (18.0, "green", "Bajo (verde)", "Condiciones seguras para la mayoría. Con esfuerzos muy intensos, el golpe de calor sigue siendo posible."),
-    (23.0, "yellow", "Moderado (amarilla)", "Sube la fatiga por calor: baja un poco el ritmo objetivo y cuida la hidratación."),
-    (28.0, "red", "Alto (roja)", "Riesgo elevado de agotamiento por calor. Sin aclimatar o con patologías previas, baja mucho la intensidad o déjalo para otra hora."),
-    (float("inf"), "black", "Extremo (negra)", "Peligro de golpe de calor: se recomienda suspender las sesiones intensas y las carreras."),
+    (10.0, "cold", "Óptimo / frío", (0, 0), "Sin penalización por calor: tus ritmos valen tal cual."),
+    (15.0, "green", "Bajo", (0, 1), "Ideal para competir o hacer un test de umbral."),
+    (18.0, "lime", "Moderado", (1, 2), "En sesiones largas el pulso empieza a subir: úsalo como techo."),
+    (22.0, "yellow", "Alto", (2, 4), "El cuerpo necesita más sangre para enfriarse: que suba el pulso no significa que tu umbral haya bajado."),
+    (28.0, "red", "Muy alto", (4, 8), "Riesgo importante de golpe de calor a ritmos de umbral o series: manda el pulso, no el ritmo, e hidrátate."),
+    (float("inf"), "black", "Extremo", None, "Peligro serio: cambia de día u hora las sesiones de calidad, acórtalas o hazlas a la sombra o en interior."),
 ]
-
-# Mantzios y otros, 2022: mejor rendimiento entre 7,5 y 15 °C de WBGT; fuera de
-# ahí, entre un 0,3 y un 0,4 % peor por grado (atletas de élite en competición).
-OPTIMUM = (7.5, 15.0)
-LOSS_PCT = (0.3, 0.4)
 
 
 def level(wbgt):
-    for limit, key, name, advice in LEVELS:
+    for limit, key, name, adjust, advice in LEVELS:
         if wbgt < limit:
-            return {"key": key, "name": name, "advice": advice}
-
-
-def performance_loss(wbgt):
-    """(% mínimo, % máximo) de pérdida en competición, en corredores de élite."""
-    degrees = max(0.0, wbgt - OPTIMUM[1])
-    return tuple(round(degrees * p, 1) for p in LOSS_PCT)
+            return {"key": key, "name": name, "adjust_pct": adjust, "advice": advice}
 
 
 # ---------------------------------------------------------------------------
@@ -266,14 +258,9 @@ def explain(session):
     n = lambda v: f"{v:.1f}".replace(".", ",")
     lv = level(w["wbgt"])
     text = (f"Calor: WBGT medio de {n(w['wbgt'])} °C (máximo {n(w['wbgt_max'])}), nivel {lv['name'].lower()}. Hacía {n(w['dry'])} °C, "
-            f"con {w['humidity']:.0f} % de humedad, viento de {w['wind_kmh']:.0f} km/h y {w['solar']:.0f} W/m² de sol."
-            + (f" {lv['advice']}" if w["wbgt"] >= 10 else ""))
-    low, high = performance_loss(w["wbgt"])
-    if high >= 0.5:
-        text += (f" En competición, los atletas de élite pierden con ese calor entre un {n(low)} y un {n(high)} % de ritmo; "
-                 "los corredores populares, normalmente más. Para el mismo ritmo, espera un pulso más alto.")
-    elif w["wbgt"] < OPTIMUM[0]:
-        text += " Está por debajo del rango de mejor rendimiento (7,5–15 °C): el frío también puede restar algo de ritmo."
+            f"con {w['humidity']:.0f} % de humedad, viento de {w['wind_kmh']:.0f} km/h y {w['solar']:.0f} W/m² de sol. {lv['advice']}")
+    if lv["adjust_pct"] and lv["adjust_pct"][1] > 1:
+        text += f" Ajuste orientativo de ritmo: entre un {lv['adjust_pct'][0]} y un {lv['adjust_pct'][1]} % más lento."
     return [text]
 
 
@@ -305,15 +292,16 @@ def calculate(body):
     solar, fdir = SUN[body["sun"]]
     # el viento de los partes es a 10 m; el sol, a unos 50° de altura
     out = wbgt(temp, humidity, wind / 3.6 * WIND_10M_TO_2M, solar, fdir, 0.766)
-    low, high = performance_loss(out["wbgt"])
-    result = {**{k: round(v, 1) for k, v in out.items()}, "level": level(out["wbgt"]), "loss_pct": [low, high]}
+    lv = level(out["wbgt"])
+    result = {**{k: round(v, 1) for k, v in out.items()}, "level": lv}
     pace = str(body.get("pace") or "").strip()
     if pace:
         parts = pace.replace(",", ":").replace(".", ":").split(":")
         if len(parts) != 2 or not all(p.isdigit() for p in parts) or not 120 <= int(parts[0]) * 60 + int(parts[1]) <= 900:
             raise ValueError("Ritmo: escríbelo como 5:10 (minutos y segundos por km).")
         secs = int(parts[0]) * 60 + int(parts[1])
-        result["loss_s_km"] = [round(secs * low / 100), round(secs * high / 100)]
+        if lv["adjust_pct"]:
+            result["adjusted_pace"] = [f"{s // 60}:{s % 60:02d}" for s in (round(secs * (1 + p / 100)) for p in lv["adjust_pct"])]
     return result
 
 

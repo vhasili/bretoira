@@ -59,7 +59,7 @@ def _code_version():
     if _CODE is None:
         h = hashlib.sha256()
         for name in ("analysis.py", "ai_prompt.py", "app.py", "session_tools.py", "snapshot.py", "treadmill.py",
-                     "climate.py"):
+                     "climate.py", "threshold.py"):
             h.update((Path(__file__).parent / name).read_bytes())
         _CODE = h.hexdigest()
     return _CODE
@@ -105,7 +105,7 @@ def _session_key(session, sessions, settings):
     me = analysis._parse_date(session.get("activity_date"))
     before = [s for s in sessions
               if s is session or me is None or ((d := analysis._parse_date(s.get("activity_date"))) and d <= me)]
-    own = {k: settings.get(k) for k in ("ftp", "max_hr", "rest_hr", "power_window_days")}
+    own = {k: settings.get(k) for k in ("ftp", "max_hr", "rest_hr", "power_window_days", "threshold_pace", "threshold_hr", "sex")}
     raw = json.dumps([_code_version(), own, session["id"], before], sort_keys=True, default=str)
     return hashlib.sha256(raw.encode()).hexdigest()
 

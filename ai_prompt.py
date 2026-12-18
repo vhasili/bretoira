@@ -102,7 +102,7 @@ def _athlete_block(thresholds, cp):
     lines = ["## Umbrales del atleta",
              f"- FC máxima: {_f(thresholds.get('max_hr'), 0, ' lpm')}",
              f"- FC en reposo: {_f(thresholds.get('rest_hr'), 0, ' lpm')}",
-             f"- FC de umbral (según el reloj): {_f(thresholds.get('threshold_hr'), 0, ' lpm')}",
+             f"- FC de umbral (configurada o del reloj): {_f(thresholds.get('threshold_hr'), 0, ' lpm')}",
              f"- FTP de potencia de carrera (configurada o del reloj): {_f(thresholds.get('ftp_w') or thresholds.get('ftp'), 0, ' W')}",
              f"- Potencia Crítica (CP) estimada con las mejores potencias de las últimas semanas: {_f(cp, 0, ' W')}"]
     return "\n".join(lines)
@@ -153,11 +153,12 @@ def _session_row(s):
         _f(s.get("normalized_power"), 0), _f(s.get("avg_cadence_total"), 0), _f(s.get("avg_stance_time"), 0),
         _f(s.get("tss_estimate"), 0), _f(s.get("intensity_factor"), 2), _f(s.get("decoupling_pct"), 1),
         _f((climate.of(s) or {}).get("wbgt"), 0),
+        _f(s.get("trimp"), 0), _f(s.get("rpe") or None, 0),
     ]
 
 
 SESSION_HEADERS = ["Fecha", "Deporte", "Km", "Min", "Ritmo /km", "FC media", "Pot. media W", "Pot. norm. W",
-                   "Cadencia", "GCT ms", "TSS", "IF", "Desacople %", "WBGT °C"]
+                   "Cadencia", "GCT ms", "TSS", "IF", "Desacople %", "WBGT °C", "TRIMP", "RPE 1-10"]
 
 
 TREADMILL_TABLE_NOTE = ("Nota: en las sesiones «en cinta» (interior) la potencia, el ritmo y el GCT no son comparables con los de "
@@ -232,6 +233,8 @@ def _session_detail(result, session, level="##", include_series=True):
         ("Desacople aeróbico (eficiencia 1ª mitad vs 2ª mitad)", _f(s.get("decoupling_pct"), 1, " %")),
         ("HRV (RMSSD) durante la sesión", _f(s.get("hrv_rmssd_ms"), 1, " ms")),
         ("TSS estimado / factor de intensidad", f"{_f(s.get('tss_estimate'), 0)} / {_f(s.get('intensity_factor'), 2)}"),
+        ("Carga por pulso (TRIMP de Banister)", _f(s.get("trimp"), 0)),
+        ("Esfuerzo percibido (RPE, 1-10)", _f(s.get("rpe") or None, 0)),
     ]
     w = climate.of(s)
     if w:
@@ -267,6 +270,9 @@ def _session_detail(result, session, level="##", include_series=True):
         zones.append("Potencia: " + ", ".join(f"{z['zone']} {z['seconds'] / 60:.0f} min" for z in result["power_zones"]))
     if zones:
         parts.append(f"{h} Tiempo en zonas (pulso por % de FC máxima; potencia por % de FTP)\n" + "\n".join(f"- {z}" for z in zones))
+    block = _threshold_block(result.get("threshold_analysis"), h)
+    if block:
+        parts.append(block)
     curve = result.get("power_curve") or []
     hist = result.get("historical_power_curve") or {}
     if curve:
@@ -281,6 +287,23 @@ def _session_detail(result, session, level="##", include_series=True):
         if series:
             parts.append(f"{h} {series}")
     return parts
+
+
+def _threshold_block(a, h):
+    if not a or not (a["zones"] or a["blocks"]):
+        return None
+    lines = []
+    if a["zones"]:
+        lines.append(f"- Ritmo umbral {'indicado por el atleta' if a['pace_source'] == 'tuyo' else 'estimado'}: {a['pace']} min/km")
+        lines += [f"- {z['label']} ({z['pace']} min/km"
+                  + (f"; techo de pulso {z['hr_ceiling']} lpm" if z["hr_ceiling"] else "") + f"): {z['seconds'] / 60:.0f} min" for z in a["zones"]]
+    lines += [f"- Tramo constante de {_f(b['distance_m'] / 1000, 1)} km a {b['pace']} min/km: FC media {b['hr_first']} → {b['hr_second']} lpm "
+              f"entre mitades ({b['state_text'].lower()}{'; con desnivel, poco fiable' if b['hilly'] else ''})" for b in a["blocks"]]
+    if a["decoupling_pace_pct"] is not None:
+        lines.append(f"- Desacople por ritmo/pulso: {_f(a['decoupling_pace_pct'], 1)} %")
+    if a["heat_conditioned"]:
+        lines.append("- Sesión condicionada por estrés térmico: la subida del pulso se debe al calor; no bajar por ella el ritmo umbral.")
+    return f"{h} Respecto al ritmo umbral\n" + "\n".join(lines)
 
 
 def _cp_of(result):

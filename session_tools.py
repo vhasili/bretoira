@@ -38,6 +38,7 @@ from pathlib import Path
 
 import analysis
 import climate
+import threshold
 import treadmill
 import users
 
@@ -206,9 +207,9 @@ def athlete_thresholds(result, settings):
         "max_hr": pick("max_hr"),
         "rest_hr": pick("rest_hr"),
         "ftp_w": pick("ftp"),
-        "threshold_hr": dev.get("threshold_hr"),
+        "threshold_hr": pick("threshold_hr"),
         "weight_kg": dev.get("weight_kg"),
-        "source": "configuración de Bretoira" if any(settings.get(k) for k in ("ftp", "max_hr", "rest_hr")) else "datos del reloj",
+        "source": "configuración de Bretoira" if any(settings.get(k) for k in ("ftp", "max_hr", "rest_hr", "threshold_hr")) else "datos del reloj",
     }
 
 
@@ -389,6 +390,14 @@ def _avg(values):
     return sum(vals) / len(vals) if vals else None
 
 
+def threshold_analysis(result, session, sessions, settings):
+    """Análisis respecto al ritmo umbral; se guarda en el resultado para que
+    lo usen la página, la explicación y los datos para la IA."""
+    if "threshold_analysis" not in result:
+        result["threshold_analysis"] = threshold.analyze(result, session, sessions, settings)
+    return result["threshold_analysis"]
+
+
 def _context(session, sessions, days=CONTEXT_DAYS):
     me = analysis._parse_date(session.get("activity_date"))
     prev = []
@@ -422,6 +431,8 @@ def _context(session, sessions, days=CONTEXT_DAYS):
             "avg_power_w": _r(s.get("avg_power"), 0),
             "normalized_power_w": _r(s.get("normalized_power"), 0),
             "tss": _r(s.get("tss_estimate"), 0),
+            "trimp": _r(s.get("trimp"), 0),
+            "rpe": s.get("rpe") or None,
             "aerobic_efficiency": _r(s.get("aerobic_efficiency_avg"), 2),
         } for _, s in sorted(prev, key=lambda p: p[0])],
     }
@@ -446,7 +457,10 @@ COACH_NOTES = (
     "CTL - ATL del día anterior), ACWR (ATL/CTL; 0,8-1,3 óptimo, >1,5 riesgo), ramp (subida de CTL "
     "en 7 días), monotony y strain (Foster). TSS: 100 = 1 hora a umbral; intensity_factor = NP/FTP "
     "o su equivalente por pulso. 'weather' = tiempo medio en la zona durante la sesión: wbgt (°C, "
-    "0,7·húmeda natural + 0,2·globo + 0,1·seca), wet, globe, dry (°C), humidity (%), wind_kmh y solar (W/m²). Las estimaciones (TSS, CP, HRV de sesión) son aproximadas."
+    "0,7·húmeda natural + 0,2·globo + 0,1·seca), wet, globe, dry (°C), humidity (%), wind_kmh y solar (W/m²). trimp = TRIMP de Banister (carga por pulso); rpe = esfuerzo percibido, 1-10. "
+    "'threshold_analysis' = respecto al ritmo umbral (pace): tiempo en 3 zonas por ritmo con su techo de pulso; blocks = tramos a ritmo "
+    "constante con la FC media de cada mitad (diff 0-3 lpm: meseta, dentro del umbral; 4-7: algo por encima; 8 o más: claramente por "
+    "encima); heat_conditioned = el pulso subió por el calor (WBGT de 18 °C o más), no por pérdida de forma. Las estimaciones (TSS, CP, HRV de sesión) son aproximadas."
 )
 
 
@@ -522,7 +536,10 @@ def build_coach_json(result, session, sessions, settings):
             "tss_method": s.get("tss_method"),
             "hr_zone_seconds": s.get("hr_zone_seconds"),
             "weather": climate.of(s),
+            "trimp": s.get("trimp"),
+            "rpe_1_to_10": s.get("rpe") or None,
         },
+        "threshold_analysis": threshold_analysis(result, session, sessions, settings),
         "laps": extract_laps(result),
         "km_splits": km_splits(result),
         "hr_zones_minutes": [{"zone": z["zone"], "min": round(z["seconds"] / 60, 1)} for z in (result.get("hr_zones") or [])],
@@ -591,6 +608,8 @@ def explain_session(result, session, sessions, settings):
         if s.get("tss_method"):
             line += f" (calculado por {s['tss_method']})"
         out.append(line + ". Como referencia, 100 TSS equivale a una hora a tu umbral.")
+    if s.get("trimp") is not None:
+        out.append(f"Carga por pulso (TRIMP): {s['trimp']:.0f}. Junta los minutos y lo alto que fue el pulso entre tu reposo y tu máximo.")
 
     # --- cómo llegabas (forma / fatiga ese día) ---
     ctx = result.get("load_context")
@@ -625,7 +644,7 @@ def explain_session(result, session, sessions, settings):
         out.append(f"Por pulso, pasaste la mayor parte del tiempo en {zone} ({pct} % del tiempo), según {hr_ref}.")
     if th.get("threshold_hr") and s.get("avg_hr"):
         rel = s["avg_hr"] / th["threshold_hr"] * 100
-        out.append(f"Tu FC media fue el {rel:.0f} % de tu FC de umbral según el reloj ({th['threshold_hr']:.0f} lpm).")
+        out.append(f"Tu FC media fue el {rel:.0f} % de tu FC de umbral ({th['threshold_hr']:.0f} lpm).")
 
     # --- estructura: series o continuo ---
     laps = extract_laps(result)
@@ -643,11 +662,16 @@ def explain_session(result, session, sessions, settings):
         out.append(f"La potencia fue irregular (índice de variabilidad {vi:.2f}): hubo cambios de ritmo, cuestas o paradas.")
 
     out.extend(climate.explain(s))
+    analysis_ = threshold_analysis(result, session, sessions, settings)
+    out.extend(threshold.explain(analysis_))
+    hot = bool(analysis_ and analysis_["heat_conditioned"])
 
     # --- desacople y fatiga ---
     dec = decoupling(result)
     if dec:
-        if dec["pct"] > 5:
+        if dec["pct"] >= threshold.DECOUPLING_LIMIT and hot:
+            out.append(f"Desacople aeróbico de {dec['pct']} % (comparando {dec['based_on']}/pulso entre la 1ª y la 2ª mitad): lo esperable con ese calor.")
+        elif dec["pct"] >= threshold.DECOUPLING_LIMIT:
             out.append(f"Desacople aeróbico de {dec['pct']} % (comparando {dec['based_on']}/pulso entre la 1ª y la 2ª mitad): la FC subió para el mismo esfuerzo. Pasa con calor, deshidratación, fatiga acumulada o si el ritmo era alto para tu base aeróbica actual.")
         else:
             out.append(f"Desacople aeróbico de {dec['pct']} %: tu pulso se mantuvo estable respecto al esfuerzo durante toda la sesión, buena señal de base aeróbica para esta intensidad.")

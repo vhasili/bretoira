@@ -190,6 +190,16 @@
       </form>
       <span id="treadmillStatus" class="save-status" role="status"></span>
     </div>
+    <div id="rpeBox" class="treadmill-box pc-only">
+      <label><strong>¿Cuánto te costó?</strong> Esfuerzo percibido (RPE)
+        <select id="rpeSelect">
+          <option value="">Sin apuntar</option>
+          <option value="1">1 · Casi nada</option><option value="2">2 · Muy suave</option><option value="3">3 · Suave</option>
+          <option value="4">4 · Cómodo</option><option value="5">5 · Algo exigente</option><option value="6">6 · Exigente</option>
+          <option value="7">7 · Duro</option><option value="8">8 · Muy duro</option><option value="9">9 · Casi al límite</option><option value="10">10 · Máximo</option>
+        </select></label>
+      <span id="rpeStatus" class="save-status" role="status"></span>
+    </div>
     <div id="summaryGrid" class="summary-grid"></div>
     <div id="downloadButtons" class="download-row">
       <button id="saveSessionBtn" class="btn-primary">💾 Guardar en mi historial</button>
@@ -226,7 +236,46 @@
   <section id="zonesTab" class="tab-pane card">
     <div id="noDataZonesMsg" class="muted">Analiza un archivo .fit para ver las zonas.</div>
     <div id="zonesContent" class="hidden">
-      <h3>Zonas de frecuencia cardíaca</h3>
+      <div id="thresholdPanel" class="hidden">
+        <h3>Respecto a tu ritmo umbral</h3>
+        <p id="thresholdIntro" class="small"></p>
+        <p id="heatTag" class="heat-tag hidden">🌡️ Sesión condicionada por estrés térmico: el pulso subió por el calor. Tu ritmo umbral no se toca.</p>
+        <p id="thresholdSuggestion" class="threshold-suggestion hidden"><span></span> <button id="useThresholdBtn" class="btn-primary pc-only">Usar este ritmo umbral</button></p>
+        <div id="thresholdZones" class="table-scroll"></div>
+        <div id="thresholdBlocks" class="table-scroll"></div>
+        <details class="fit-help">
+          <summary>Qué mide y cómo se lee</summary>
+          <p><b>Tres zonas por ritmo</b>, medidas desde tu ritmo umbral (el más rápido que aguantas con el pulso estable, cerca de una hora):</p>
+          <ul class="small">
+            <li><b>Zona 1 · Muy fácil:</b> 45 s/km o más por detrás del umbral. Rodajes y tiradas largas; construye base con poca fatiga.</li>
+            <li><b>Zona 2 · Controlado:</b> desde el umbral hasta 10 s/km más lento. Umbral y ritmo sostenido.</li>
+            <li><b>Zona 3 · Fuerte:</b> 5 s/km más rápido que el umbral, o más. Series.</li>
+          </ul>
+          <p class="small"><b>El pulso es un techo, no un objetivo:</b> si vas al ritmo de la zona pero pasas de su pulso, afloja. El techo de la zona 2 es tu FC de umbral; el de la zona 1 (89 % de esa FC) es orientativo.</p>
+          <p><b>Meseta de pulso</b>: en un tramo de unos 2 km o más a ritmo constante, cerca de tu umbral, sin cuestas y sin contar los 5 primeros minutos, se compara el pulso medio de las dos mitades.</p>
+          <div class="table-scroll"><table class="data-table heat-table">
+            <thead><tr><th>Subida</th><th>Significa</th><th>Ritmo umbral</th></tr></thead>
+            <tbody>
+              <tr><td>0–3 lpm</td><td>Meseta: ese ritmo está dentro de tu umbral</td><td>Se mantiene, o sube si ibas más rápido y el esfuerzo fue de 7 o menos</td></tr>
+              <tr><td>4–7 lpm</td><td>Algo por encima</td><td>Un 1,5 % más lento que el ritmo probado</td></tr>
+              <tr><td>8 lpm o más</td><td>Claramente por encima</td><td>Un 4 % más lento, y repetir la prueba</td></tr>
+            </tbody>
+          </table></div>
+          <p><b>Esfuerzo percibido (RPE)</b>: confirma o desmiente al pulso.</p>
+          <div class="table-scroll"><table class="data-table heat-table">
+            <thead><tr><th>RPE</th><th>Pulso</th><th>Significa</th></tr></thead>
+            <tbody>
+              <tr><td>5 o menos</td><td>Estable</td><td>Por debajo del umbral: hay margen</td></tr>
+              <tr><td>6–7</td><td>Estable</td><td>En el umbral</td></tr>
+              <tr><td>8 o más</td><td>Subiendo</td><td>Por encima del umbral, o fatiga sin recuperar</td></tr>
+              <tr><td>8 o más</td><td>Estable</td><td>No cuadra: posible fatiga; descansa antes de otra sesión dura</td></tr>
+            </tbody>
+          </table></div>
+          <p><b>Desacople por ritmo</b>: cuánto baja tu velocidad por latido de la primera a la segunda mitad. Menos del 5 % es buena señal. En sesiones con cuestas o series no dice mucho; ahí fíate del desacople por potencia.</p>
+          <p class="small"><b>Con calor</b> (WBGT de 18 °C o más), un desacople del 5 % o una subida de 4 lpm no bajan tu umbral: la sesión se marca como condicionada por estrés térmico. En cuestas y trail, el ritmo por zonas engaña: manda el pulso.</p>
+        </details>
+      </div>
+      <h3 style="margin-top:24px;">Zonas de frecuencia cardíaca</h3>
       <div id="noHrZonesMsg" class="hidden muted">Configura tu FC máxima en la pestaña Historial para ver esto.</div>
       <canvas id="hrZonesChart" height="70"></canvas>
       <h3 style="margin-top:24px;">Zonas de potencia</h3>
@@ -422,11 +471,14 @@
 
     <div class="history-settings">
       <h3>Tu configuración</h3>
-      <p class="muted small">Se usa para calcular zonas y una estimación de carga de entrenamiento (TSS). La ventana de la curva de potencia define cuántos días hacia atrás cuentan para tu nivel actual (por defecto 42). Se guarda localmente.</p>
+      <p class="muted small">Se usa para calcular zonas y una estimación de carga de entrenamiento (TSS). La ventana de la curva de potencia define cuántos días hacia atrás cuentan para tu nivel actual (por defecto 42). Del <b>ritmo umbral</b> salen las 3 zonas y todos los ritmos del plan; si lo dejas vacío, se estima con tu potencia. Se guarda localmente.</p>
       <div class="settings-row">
         <label>FTP (vatios) <input type="number" id="settingFtp" placeholder="ej: 250"></label>
         <label>FC máxima (bpm) <input type="number" id="settingMaxHr" placeholder="ej: 190"></label>
         <label>FC en reposo (bpm) <input type="number" id="settingRestHr" placeholder="ej: 50"></label>
+        <label>Ritmo umbral (min/km) <input type="text" id="settingThresholdPace" placeholder="ej: 4:30"></label>
+        <label>FC de umbral (bpm) <input type="number" id="settingThresholdHr" placeholder="ej: 165"></label>
+        <label>Sexo (para el TRIMP) <select id="settingSex"><option value="">El del reloj</option><option value="male">Hombre</option><option value="female">Mujer</option></select></label>
         <label>Ventana curva de potencia (días) <input type="number" id="settingPowerWindow" min="1" placeholder="42"></label>
         <button id="saveSettingsBtn" class="btn-secondary">Guardar configuración</button>
       </div>
@@ -531,6 +583,15 @@
         </div>
 
         <div class="history-chart-block">
+          <h4>4f. Carga interna por pulso — TRIMP</h4>
+          <canvas id="trimpChart" height="70"></canvas>
+          <p class="chart-caption">
+            <strong>Qué representa:</strong> lo que le costó a tu corazón, no a tus piernas. TRIMP = minutos × FCr × 0,64 × e^(k × FCr), donde FCr es lo alto que fue tu pulso medio entre tu reposo (0) y tu máximo (1), y k vale 1,92 en hombres y 1,67 en mujeres. De ahí salen otra forma (CTL, 42 días), otra fatiga (ATL, 7 días) y otra frescura (TSB = CTL − ATL, al acabar el día).
+            <strong>Cómo leerlo:</strong> igual que el gráfico 4, pero con otra escala: no compares sus números con los del TSS. Lo útil es la diferencia entre los dos: si el TRIMP sube y el TSS no, los mismos entrenamientos te están costando más (calor, fatiga, falta de sueño).
+          </p>
+        </div>
+
+        <div class="history-chart-block">
           <h4>5. Tendencia de HRV (variabilidad de la frecuencia cardíaca)</h4>
           <canvas id="hrvTrendChart" height="70"></canvas>
           <p class="chart-caption">
@@ -566,7 +627,7 @@
             <button id="weatherOffBtn" class="btn-link hidden local-only pc-only">Desactivar</button></p>
           <p class="chart-caption">
             <strong>Qué representa:</strong> el estrés térmico real al correr. Junta en un solo número temperatura, humedad, viento y radiación solar; por eso dice mejor que el termómetro lo que le cuesta a tu cuerpo soltar calor, que al correr es sobre todo evaporando sudor. Es la media de cada sesión; la línea es la temperatura del aire.
-            <strong>Cómo leerlo:</strong> hasta unos 15 °C de WBGT el calor apenas te frena. A partir de ahí, para el mismo ritmo el pulso sube, y también el desacople: compara entre sí sesiones con un WBGT parecido antes de pensar que has perdido forma. Un WBGT de 25 °C es mucho más duro que 25 °C en el termómetro.
+            <strong>Cómo leerlo:</strong> hasta unos 15 °C de WBGT el calor apenas te frena; entre 18 y 22 cuenta con ir un 2–4 % más lento, y entre 22 y 28, un 4–8 %. A partir de ahí, para el mismo ritmo el pulso sube, y también el desacople: compara entre sí sesiones con un WBGT parecido antes de pensar que has perdido forma. Un WBGT de 25 °C es mucho más duro que 25 °C en el termómetro.
           </p>
           <details class="fit-help">
             <summary>Cómo se calcula, qué significa cada nivel y cuánto afecta al ritmo</summary>
@@ -577,15 +638,17 @@
               <li><b>T seca (10 %)</b>: la temperatura del aire a la sombra, la de siempre.</li>
             </ul>
             <div class="table-scroll"><table class="data-table heat-table">
-              <thead><tr><th>WBGT</th><th>Nivel (bandera)</th><th>Qué hacer</th></tr></thead>
+              <thead><tr><th>WBGT</th><th>Nivel</th><th>Ajuste de ritmo</th><th>Qué hacer</th></tr></thead>
               <tbody>
-                <tr><td>Menos de 18 °C</td><td><span class="heat-dot heat-green"></span>Bajo (verde)</td><td>Seguro para la mayoría. Por debajo de unos 10 °C, cuidado con el frío si te paras.</td></tr>
-                <tr><td>18–23 °C</td><td><span class="heat-dot heat-yellow"></span>Moderado (amarilla)</td><td>Más fatiga por calor: baja un poco el ritmo objetivo y cuida la hidratación.</td></tr>
-                <tr><td>23–28 °C</td><td><span class="heat-dot heat-red"></span>Alto (roja)</td><td>Riesgo de agotamiento por calor. Sin aclimatar o con patologías previas, baja mucho la intensidad.</td></tr>
-                <tr><td>Más de 28 °C</td><td><span class="heat-dot heat-black"></span>Extremo (negra)</td><td>Peligro de golpe de calor: se recomienda suspender sesiones intensas y carreras.</td></tr>
+                <tr><td>Menos de 10 °C</td><td><span class="heat-dot heat-cold"></span>Óptimo / frío</td><td>Ninguno</td><td>Tus ritmos valen tal cual. Cuidado con el frío si te paras.</td></tr>
+                <tr><td>10–15 °C</td><td><span class="heat-dot heat-green"></span>Bajo</td><td>0–1 %</td><td>Ideal para competir o hacer un test de umbral.</td></tr>
+                <tr><td>15–18 °C</td><td><span class="heat-dot heat-lime"></span>Moderado</td><td>1–2 % más lento</td><td>En sesiones largas el pulso empieza a subir: úsalo como techo.</td></tr>
+                <tr><td>18–22 °C</td><td><span class="heat-dot heat-yellow"></span>Alto</td><td>2–4 % más lento</td><td>Que suba el pulso no significa que tu umbral haya bajado.</td></tr>
+                <tr><td>22–28 °C</td><td><span class="heat-dot heat-red"></span>Muy alto</td><td>4–8 % más lento</td><td>Riesgo importante de golpe de calor a ritmos de umbral o series: manda el pulso, no el ritmo, e hidrátate.</td></tr>
+                <tr><td>Más de 28 °C</td><td><span class="heat-dot heat-black"></span>Extremo</td><td>No corras fuerte</td><td>Cambia de día u hora las sesiones de calidad, acórtalas o hazlas a la sombra o en interior.</td></tr>
               </tbody>
             </table></div>
-            <p class="small">Son las banderas de carrera que se atribuyen al Colegio Americano de Medicina Deportiva (ACSM). Orientan, pero no garantizan nada: con esfuerzos intensos puede haber golpe de calor también con bandera verde. Confusión, mareo, escalofríos o dejar de sudar son señal de parar, enfriarse y pedir ayuda (112).</p>
+            <p class="small">Los ajustes son orientativos: cada persona tolera el calor de forma distinta y se adapta en una o dos semanas. En las carreras se usan otras franjas (bandera verde hasta 18 °C, amarilla hasta 23, roja hasta 28 y negra por encima). Con esfuerzos intensos puede haber golpe de calor también con valores bajos. Confusión, mareo, escalofríos o dejar de sudar son señal de parar, enfriarse y pedir ayuda (112).</p>
             <p><b>Impacto en el rendimiento</b></p>
             <p class="small">Con calor, parte de la sangre se va a la piel para enfriarte y queda menos para los músculos.</p>
             <ul class="small">

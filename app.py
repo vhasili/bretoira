@@ -44,6 +44,7 @@ import garmin_personal_api
 import garmin_sync
 import session_tools
 import snapshot
+import threshold
 import training_plan
 import ai_prompt
 import climate
@@ -85,7 +86,7 @@ REMOTE_ENDPOINTS = {
     "get_settings", "post_settings", "get_sessions", "post_session",
     "saved_session_analysis", "saved_session_coach_json", "saved_session_ai_prompt",
     "selected_sessions_ai_prompt", "general_ai_prompt", "delete_duplicate_sessions", "delete_session", "mark_treadmill",
-    "weather_status", "wbgt_calculator",
+    "weather_status", "wbgt_calculator", "set_rpe",
     "get_pmc", "get_plan", "plan_ai_prompt", "import_plan", "get_imported_plan", "delete_imported_plan",
     "export_plan", "intervals_status", "plan_to_intervals", "get_load", "start_load_recompute",
     "load_recompute_status", "get_critical_power", "get_hrv_trend",
@@ -421,6 +422,10 @@ def parse_fit(file_stream, filename):
     session_summary.update({k: saved.get(k) for k in treadmill.MARK_FIELDS if k != "sub_sport"})
     session_summary["weather_point"] = climate.start_point(record_series) or {}
     session_summary["weather"] = saved.get("weather")
+    if saved.get("rpe") is not None:
+        session_summary["rpe"] = saved["rpe"] or None  # 0 = lo borraste tú
+    session_summary["device_sex"] = session_summary["device_sex"] or _known_sex(saved_sessions)
+    session_summary["trimp"] = analysis.compute_trimp(session_summary, settings)
     treadmill.apply(session_summary)
     treadmill.scale_records(record_series, treadmill.distance_factor(session_summary))
     # Carga (TSS) e intensidad (IF): con tus umbrales o, si no los cargaste,
@@ -507,15 +512,22 @@ def compute_load_context(summary, saved_sessions, settings):
     return {**point, "description": analysis.describe_load(point)}
 
 
+def _known_sex(sessions):
+    return next((s["device_sex"] for s in reversed(sessions) if s.get("device_sex")), None)
+
+
 def recompute_loads(sessions, settings):
     """TSS / IF de cada sesión recalculados con la configuración actual (y los
     umbrales del reloj de cada sesión, o de la más cercana si faltan)."""
     sessions = analysis.fill_device_thresholds([dict(s) for s in sessions])
+    sex = _known_sex(sessions)
     for s in sessions:
         load = analysis.compute_load(s, settings)
         s["tss_estimate"] = load["tss"]
         s["intensity_factor"] = load["intensity_factor"]
         s["tss_method"] = load["tss_method"]
+        s["device_sex"] = s.get("device_sex") or sex
+        s["trimp"] = analysis.compute_trimp(s, settings)
     return sessions
 
 
@@ -915,8 +927,11 @@ def get_settings():
 @app.route("/api/settings", methods=["POST"])
 def post_settings():
     payload = request.get_json(silent=True) or {}
-    allowed = {"ftp", "max_hr", "rest_hr", "power_window_days"} | PLAN_SETTINGS
-    values = {k: v for k, v in payload.items() if k in allowed}
+    allowed = {"ftp", "max_hr", "rest_hr", "power_window_days", "threshold_pace", "threshold_hr", "sex"} | PLAN_SETTINGS
+    try:
+        values = threshold.validate_settings({k: v for k, v in payload.items() if k in allowed})
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
     db.save_settings(values)
     store_recomputed_loads()  # el TSS depende de FTP / FC: lo actualizamos al instante
     return jsonify(db.get_settings())
@@ -928,6 +943,7 @@ def post_settings():
 
 @app.route("/api/sessions", methods=["GET"])
 def get_sessions():
+    _ensure_trimp()
     climate.start(_read_local)  # completa el WBGT de las nuevas, si está activado
     return jsonify(db.list_sessions())
 
@@ -987,7 +1003,11 @@ def _refresh_old_json(result, session, sessions):
     """Los JSON exportados antes traen su análisis ya hecho, sin saber nada de
     la cinta: si la sesión lo es, se ajusta aquí (parse_fit ya lo hace solo)."""
     summary = result["session_summary"]
-    summary["weather"] = session.get("weather")
+    if session.get("rpe") is None and summary.get("rpe"):  # guardada antes de que se leyera el RPE
+        db.update_session(session["id"], {"rpe": summary["rpe"]})
+    else:
+        summary["rpe"] = session.get("rpe") or None
+    summary.update({k: session.get(k) for k in ("weather", "trimp", "device_sex")})
     if not treadmill.is_treadmill(session) or summary.get("is_treadmill"):
         return
     summary.update({k: session.get(k) for k in (*treadmill.MARK_FIELDS, "tss_estimate", "intensity_factor", "tss_method")})
@@ -1115,8 +1135,22 @@ def mark_treadmill(session_id):
     return jsonify(next(s for s in db.list_sessions() if s["id"] == session_id))
 
 
+@app.route("/api/sessions/<int:session_id>/rpe", methods=["POST"])
+def set_rpe(session_id):
+    """Esfuerzo percibido (1-10) de una sesión guardada; vacío lo borra."""
+    if all(s["id"] != session_id for s in db.list_sessions()):
+        return jsonify({"error": "No existe esa sesión en el historial."}), 404
+    try:
+        rpe = threshold.validate_rpe((request.get_json(silent=True) or {}).get("rpe"))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    db.update_session(session_id, {"rpe": rpe or 0})
+    return jsonify({"id": session_id, "rpe": rpe})
+
+
 @app.route("/api/pmc", methods=["GET"])
 def get_pmc():
+    _ensure_trimp()
     sessions = db.list_sessions()
     return jsonify(analysis.compute_pmc(sessions))
 
@@ -1343,7 +1377,15 @@ def store_recomputed_loads():
             "tss_estimate": s["tss_estimate"],
             "intensity_factor": s["intensity_factor"],
             "tss_method": s["tss_method"],
+            "trimp": s["trimp"],
         })
+    db.save_settings({"trimp_ready": "1"})
+
+
+def _ensure_trimp():
+    """Las sesiones de versiones anteriores no tienen TRIMP: se calcula una vez."""
+    if not db.get_settings().get("trimp_ready"):
+        store_recomputed_loads()
 
 
 _backfill = {}  # id de usuario -> estado
@@ -1355,13 +1397,13 @@ def _backfill_status():
 
 def _backfill_job():
     """Relee el original de las sesiones a las que les faltan los umbrales del
-    reloj, las zonas de FC o el desacople (guardadas con versiones anteriores),
+    reloj, las zonas de FC, el desacople o el RPE (guardadas con versiones anteriores),
     guarda esos datos y después recalcula el TSS de todas."""
     st = _backfill_status()
     try:
         sessions = db.list_sessions()
         pending = [s for s in sessions if not s.get("device_max_hr") or s.get("hr_zone_seconds") is None
-                   or s.get("sub_sport") is None]
+                   or s.get("sub_sport") is None or s.get("device_sex") is None]
         st.update(running=True, done=0, total=len(pending), errors=[],
                   message="Releyendo los archivos originales…")
         downloader = garmin_sync._download if garmin_sync.connection() else None
@@ -1388,6 +1430,8 @@ def _backfill_job():
                     "decoupling_pct": summary.get("decoupling_pct", dec["pct"] if dec else None),
                     "hr_zone_seconds": [z["seconds"] for z in zones] if zones else None,
                     "sub_sport": analysis.detect_sub_sport(messages),
+                    "device_sex": summary.get("device_sex") or "",
+                    "rpe": s["rpe"] if s.get("rpe") is not None else summary.get("rpe"),
                 })
             except Exception as e:
                 st["errors"].append(f"{(s.get('activity_date') or '')[:10]} {s.get('source_file')}: {e}")

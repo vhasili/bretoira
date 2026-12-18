@@ -663,7 +663,8 @@ main > .error { margin-bottom: 14px; }
 
 /* ---------------- Calor (WBGT) ---------------- */
 .heat-dot { display: inline-block; width: 0.7em; height: 0.7em; margin-right: 6px; border-radius: 50%; border: 1px solid var(--border); }
-.heat-green { background: #4ade80; } .heat-yellow { background: #facc15; } .heat-red { background: #ef4444; } .heat-black { background: #6b21a8; }
+.heat-cold { background: #60a5fa; } .heat-lime { background: #bef264; } .heat-green { background: #4ade80; } .heat-yellow { background: #facc15; } .heat-red { background: #ef4444; } .heat-black { background: #6b21a8; }
+.heat-tag, .threshold-suggestion { padding: 10px 12px; border: 1px solid var(--warn); border-radius: var(--radius-sm); }
 .heat-table td { white-space: normal; }
 .btn-link { border: 0; padding: 0 0 0 6px; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
-#wbgtForm select { padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: inherit; font: inherit; }
+#wbgtForm select, #rpeSelect, #settingSex { padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: inherit; font: inherit; }

@@ -15,6 +15,7 @@ Corre **en tu ordenador**: tus archivos se analizan en local y no se suben a nin
 - **Análisis de cada sesión**: mapa, gráficos (FC, potencia, ritmo, cadencia corregida, altitud, tiempo de contacto, oscilación vertical, zancada, eficiencia aeróbica), zonas de pulso y de potencia, curva de potencia, vueltas y todos los datos del archivo en tablas. Incluye una **explicación en lenguaje claro** de la sesión.
 - **Historial y carga**: TSS, forma (CTL), fatiga (ATL), frescura (TSB), ACWR, rampa, monotonía y strain, volumen semanal, distribución de intensidad (80/20), Potencia Crítica y su evolución, curva de potencia actual, HRV, desacople aeróbico y deriva del tiempo de contacto.
 - **Calor (WBGT)**: el estrés térmico real de cada sesión (temperatura, humedad, viento y sol), con su nivel de riesgo y una calculadora para tus carreras.
+- **Ritmo umbral**: tres zonas por ritmo con el pulso como techo, prueba de meseta, esfuerzo percibido (RPE) y carga por pulso (TRIMP).
 - **Sesiones en cinta**: se reconocen o las marcas tú, y dejan de mezclarse con lo que corres fuera.
 - **Plan de entrenamiento**: según tu carrera objetivo (maratón, media, 10K, rápida o trail), la fecha, el tiempo que buscas, tus días disponibles y tu estado actual. Bretoira te propone los próximos 7 días, o le pides a una IA un plan de varias semanas y lo importas. Cada sesión viene en tramos con duración, ritmo y potencia, y se envía al **calendario de Garmin a través de intervals.icu**, desde donde llega a tu reloj.
 - **En el móvil**: app para Android que guarda tus sesiones y funciona sin el ordenador y sin internet. También desde el navegador (Android y iPhone), en el wifi de casa o con Tailscale.
@@ -137,13 +138,34 @@ Además: **"Buscar actividades que faltan"** (últimos 6 meses, o todo el histor
 
 En la pestaña **📈 Historial**:
 
-- **Tu configuración**: FTP, FC máxima y FC en reposo. Si no las cargas, se usan las que guarda tu reloj en cada archivo.
+- **Tu configuración**: FTP, FC máxima, en reposo y de umbral, ritmo umbral y sexo (solo para el TRIMP). Si no las cargas, se usan las que guarda tu reloj en cada archivo.
 - **Estado de carga y fatiga** de hoy, con colores y explicación: forma, fatiga, frescura, ACWR (0,8–1,3 óptimo; >1,5 riesgo), rampa, monotonía y strain.
 - Gráficos de evolución: curvas de potencia por mes, Potencia Crítica, eficiencia aeróbica, PMC, ACWR, monotonía, volumen e intensidad semanal, HRV, deriva del tiempo de contacto, FC, potencia, cadencia.
 - **Sesiones guardadas**: en cada fila, **Ver** (análisis completo y explicación), **Prompt IA**, **JSON IA** y **Borrar**.
 - **🧹 Borrar sesiones duplicadas**: detecta la misma actividad guardada dos veces, aunque venga con otro número de Garmin (misma hora de inicio y distancia), y deja la más completa.
 
 **TSS**: 100 = una hora a tu umbral. Se calcula por potencia (IF = potencia normalizada / FTP) o, si no hay, por pulso.
+
+### Ritmo umbral, RPE y TRIMP
+
+De tu **ritmo umbral** (Historial → Tu configuración; si lo dejas vacío, se estima con tu potencia) salen tres zonas y todos los ritmos del plan:
+
+| Zona | Ritmo respecto al umbral | Para qué |
+|---|---|---|
+| 1 · Muy fácil | 45 s/km más lento, o más | Rodajes, recuperación, tiradas largas |
+| 2 · Controlado | Del umbral a 10 s/km más lento | Umbral y ritmo sostenido |
+| 3 · Fuerte | 5 s/km más rápido, o más | Series |
+
+Al abrir una sesión, la pestaña **Zonas** enseña:
+
+- **El pulso como techo**: cuánto tiempo pasaste en cada zona y cuánto por encima de su pulso.
+- **Meseta de pulso**: en tramos constantes de unos 2 km o más, cerca de tu umbral y sin cuestas, compara el pulso de las dos mitades. 0–3 lpm: dentro del umbral. 4–7: algo por encima. 8 o más: claramente por encima.
+- **Propuesta de ritmo umbral**, si los datos la apoyan. Con **«Usar este ritmo umbral»** se recalculan las zonas y el plan; Bretoira nunca lo cambia sin preguntar. Si ya habías enviado sesiones a intervals.icu, vuelve a enviarlas.
+- **Condicionada por estrés térmico**: con un WBGT de 18 °C o más, la subida del pulso no baja tu umbral.
+
+**RPE (1–10)**: si lo apuntas en un reloj Garmin al terminar, se lee solo; también puedes ponerlo o cambiarlo en la sesión. Para completar las sesiones ya guardadas, pulsa **«Recalcular carga»**.
+
+**TRIMP** (Banister): minutos × FCr × 0,64 × e^(k × FCr), con FCr = (FC media − reposo) / (máxima − reposo) y k = 1,92 en hombres y 1,67 en mujeres. El gráfico **4f** muestra su forma, fatiga y frescura, al lado de las del TSS.
 
 ### Sesiones en cinta
 
@@ -174,12 +196,14 @@ El **WBGT** (temperatura de globo y bulbo húmedo) mide el estrés térmico real
 
 **WBGT = 0,7 × T húmeda + 0,2 × T globo + 0,1 × T seca**
 
-| WBGT | Nivel (bandera) | Qué hacer |
+| WBGT | Nivel | Ajuste orientativo de ritmo |
 |---|---|---|
-| < 18 °C | Bajo (verde) | Seguro para la mayoría |
-| 18–23 °C | Moderado (amarilla) | Bajar un poco el ritmo objetivo, cuidar la hidratación |
-| 23–28 °C | Alto (roja) | Sin aclimatar o con patologías previas, bajar mucho la intensidad |
-| > 28 °C | Extremo (negra) | Se recomienda suspender sesiones intensas y carreras |
+| < 10 °C | Óptimo / frío | Ninguno |
+| 10–15 °C | Bajo | 0–1 % |
+| 15–18 °C | Moderado | 1–2 % más lento |
+| 18–22 °C | Alto | 2–4 % más lento |
+| 22–28 °C | Muy alto | 4–8 % más lento |
+| > 28 °C | Extremo | Cambiar de día u hora, acortar o entrenar en interior |
 
 - **Cómo se activa**: Historial → **7. Calor** → **«Activar el WBGT de mis sesiones»**. Está apagado por defecto, y cada usuario decide el suyo, porque hay que pedir el tiempo a [Open-Meteo](https://open-meteo.com/) (datos con licencia [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). Se envían la fecha, el punto de salida redondeado a unos 10 km y la altitud redondeada.
 - **Dónde se ve**: en el resumen y la explicación de cada sesión, en la tabla y el gráfico del historial, y en los datos para la IA. La **calculadora** sirve para una carrera futura y no usa internet.
@@ -277,6 +301,7 @@ bretoira/
 ├── analysis.py            ← métricas: potencia, CP, zonas, TSS, carga y fatiga
 ├── session_tools.py       ← sesiones guardadas: explicación y JSON para IA
 ├── climate.py             ← calor: índice WBGT y tiempo de cada sesión
+├── threshold.py           ← ritmo umbral: 3 zonas, meseta de pulso y RPE
 ├── treadmill.py           ← sesiones en cinta: marca y ajustes
 ├── training_plan.py       ← plan de 7 días y exportación a Garmin
 ├── ai_prompt.py           ← prompts anonimizados para IA
