@@ -22,13 +22,14 @@ Todo lo que hay aquí se calcula con los datos de UNA sola actividad.
 Las comparaciones entre sesiones (historial, PMC) están en db.py + app.py.
 """
 
-import json
 import math
 from datetime import datetime, timedelta, timezone
+from statistics import median
 
+import cross_training
 import treadmill
 
-RUNNING_SPORTS = {"running", "walking", "hiking", "trail_running", "track_running"}
+RUNNING_SPORTS = cross_training.RUNNING_SPORTS
 
 POWER_CURVE_DURATIONS = [1, 5, 10, 30, 60, 120, 300, 600, 1200, 1800, 3600, 5400]
 
@@ -407,9 +408,14 @@ def compute_fatigue_drift(record_series, key="stance_time"):
 def compute_hrv_trend(sessions_sorted_by_date, short_window_days=7, long_window_days=28):
     """Serie de HRV (RMSSD calculado en cada actividad) con medias móviles de
     7 y 28 días, calculadas sobre los días con sesión guardada (no es HRV
-    matinal en reposo — ver nota en session_summary/UI)."""
+    matinal en reposo — ver nota en session_summary/UI).
+
+    Las sesiones guardadas antes de descartar los latidos mal leídos no son
+    comparables con las demás: en cuanto hay alguna bien calculada, no cuentan."""
+    runs = [s for s in sessions_sorted_by_date if not cross_training.is_cross(s)]
+    clean = [s for s in runs if s.get("hrv_artifact_pct") is not None]
     points = []
-    for s in sessions_sorted_by_date:
+    for s in clean or runs:
         date_str = s.get("activity_date")
         hrv = s.get("hrv_rmssd_ms")
         if not date_str or hrv is None:
@@ -456,34 +462,37 @@ def compute_normalized_power(record_series):
     return round(mean_4th ** 0.25, 1)
 
 
-def compute_hrv_rmssd(messages):
-    """RMSSD (ms) a partir de los intervalos RR grabados durante la actividad.
+HRV_WINDOW = 5               # latidos a cada lado con los que se compara cada uno
+HRV_MAX_JUMP = 0.2           # si se aparta más de un 20 % de ellos, es un latido mal leído
+HRV_MIN_BEATS = 300          # con menos, no hay muestra suficiente
+HRV_MAX_BAD_PCT = 5          # con más latidos mal leídos, el resultado no es fiable
 
-    Ojo: esto es la variabilidad calculada sobre la propia sesión (no es la
-    HRV matinal en reposo que usan las apps de recuperación), pero sirve como
-    indicador de estrés del sistema nervioso autónomo durante el esfuerzo."""
-    hrv_msgs = _find_messages(messages, "hrv")
-    rr_values = []
-    for msg in hrv_msgs:
+
+def compute_hrv(messages):
+    """(RMSSD en ms, % de latidos mal leídos) de los intervalos RR grabados.
+
+    Es la variabilidad durante la propia sesión, no la HRV matinal en reposo.
+    Corriendo es muy baja: unos pocos latidos perdidos o dobles la multiplican
+    por diez, así que no cuentan los pares en los que hay uno."""
+    rr = []
+    for msg in _find_messages(messages, "hrv"):
         f = msg["fields"].get("time")
-        if f is None:
-            continue
-        entries = f if isinstance(f, list) else [f]
-        for entry in entries:
-            v = entry.get("value")
-            if v is None:
-                continue
-            items = v if isinstance(v, list) else [v]
-            for item in items:
-                if isinstance(item, (int, float)) and item > 0:
-                    rr_values.append(item * 1000.0)  # segundos -> ms
+        for entry in (f if isinstance(f, list) else [f]):
+            v = entry.get("value") if entry else None
+            rr += [x * 1000.0 for x in (v if isinstance(v, list) else [v])
+                   if isinstance(x, (int, float)) and x > 0]
+    if len(rr) < HRV_MIN_BEATS:
+        return None, None
 
-    if len(rr_values) < 2:
-        return None
-
-    diffs = [rr_values[i + 1] - rr_values[i] for i in range(len(rr_values) - 1)]
-    mean_sq = sum(d ** 2 for d in diffs) / len(diffs)
-    return round(math.sqrt(mean_sq), 1)
+    good = []
+    for i, x in enumerate(rr):
+        mid = median(rr[max(0, i - HRV_WINDOW):i + HRV_WINDOW + 1])
+        good.append(abs(x - mid) <= HRV_MAX_JUMP * mid)
+    diffs = [(rr[i] - rr[i - 1]) ** 2 for i in range(1, len(rr)) if good[i] and good[i - 1]]
+    bad_pct = round(100 * (1 - sum(good) / len(good)), 1)
+    if len(diffs) < HRV_MIN_BEATS or bad_pct > HRV_MAX_BAD_PCT:
+        return None, bad_pct
+    return round(math.sqrt(sum(diffs) / len(diffs)), 1), bad_pct
 
 
 def compute_zone_summary(record_series, key, boundaries, labels):
@@ -521,21 +530,68 @@ def compute_zone_summary(record_series, key, boundaries, labels):
     return [{"zone": labels[i], "seconds": round(totals[i])} for i in range(len(labels))]
 
 
-def build_hr_zones(record_series, max_hr):
-    if not max_hr:
-        return None
-    boundaries = [max_hr * p for p in (0.60, 0.70, 0.80, 0.90, 999)]
-    labels = ["Z1 · <60%", "Z2 · 60-70%", "Z3 · 70-80%", "Z4 · 80-90%", "Z5 · 90%+"]
-    return compute_zone_summary(record_series, "heart_rate", boundaries, labels)
+# Tres zonas según la FC de umbral: Z1 hasta el 88 %, Z2 del 92 al 100 % y Z3
+# por encima. Entre el 88 y el 92 % hay una franja de transición.
+HR_Z1_TOP, HR_Z2_FROM = 0.88, 0.92
+HR_ZONE_LABELS = {"z1": "Z1 · Rodaje", "mid": "Transición", "z2": "Z2 · Controlado", "z3": "Z3 · Alta intensidad"}
 
 
-def build_power_zones(record_series, ftp):
-    if not ftp:
+def hr_zone_tops(threshold_hr):
+    """Pulso más alto de Z1, de la transición y de Z2."""
+    return {"z1": round(threshold_hr * HR_Z1_TOP), "mid": round(threshold_hr * HR_Z2_FROM) - 1, "z2": round(threshold_hr)}
+
+
+def hr_zone_ranges(threshold_hr):
+    t = hr_zone_tops(threshold_hr)
+    return {"z1": f"hasta {t['z1']} lpm", "mid": f"{t['z1'] + 1}–{t['mid']} lpm",
+            "z2": f"{t['mid'] + 1}–{t['z2']} lpm", "z3": f"más de {t['z2']} lpm"}
+
+
+def hr_histogram(record_series):
+    """{pulso: segundos}. Se guarda esto y no el tiempo por zona para que las
+    zonas de todo el historial cambien al cambiar tu FC de umbral."""
+    beats = sorted({round(r["heart_rate"]) for r in record_series
+                    if isinstance(r.get("heart_rate"), (int, float)) and r["heart_rate"] > 0})
+    if not beats:
+        return {}
+    rows = compute_zone_summary(record_series, "heart_rate", [b + 0.5 for b in beats], beats)
+    return {str(r["zone"]): r["seconds"] for r in rows if r["seconds"]}
+
+
+def hr_zone_seconds(histogram, threshold_hr):
+    """Segundos en cada zona, o None si falta algún dato."""
+    if not histogram or not threshold_hr:
         return None
-    boundaries = [ftp * p for p in (0.55, 0.75, 0.90, 1.05, 1.20, 1.50, 999)]
-    labels = ["Z1 · Recup.", "Z2 · Resistencia", "Z3 · Tempo", "Z4 · Umbral",
-              "Z5 · VO2max", "Z6 · Anaeróbico", "Z7 · Neuromuscular"]
-    return compute_zone_summary(record_series, "power", boundaries, labels)
+    tops, totals = hr_zone_tops(threshold_hr), dict.fromkeys(HR_ZONE_LABELS, 0)
+    for bpm, secs in histogram.items():
+        totals[next((k for k in ("z1", "mid", "z2") if int(bpm) <= tops[k]), "z3")] += secs
+    return totals
+
+
+def threshold_hr_info(summary, sessions, settings):
+    """FC de umbral que se usa para esta sesión, de dónde sale y, si no cuadra
+    con los pulsos registrados, un aviso. None si no se conoce."""
+    th = athlete_thresholds_for(summary, settings)
+    value, source = th["threshold_hr"], th["threshold_hr_source"]
+    if not value:
+        value = next((v for s in reversed(sessions)
+                      if not cross_training.is_cross(s) and (v := _to_float(s.get("device_threshold_hr")))), None)
+    if not value:
+        return None
+    peaks = [v for s in sessions if (v := _to_float(s.get("max_hr")))]
+    warning = None
+    if len(peaks) >= 10 and value >= max(peaks):
+        warning = (f"Tu FC de umbral ({value:.0f} lpm) no es menor que el pulso más alto de tus {len(peaks)} sesiones "
+                   f"({max(peaks):.0f} lpm): casi todo saldrá como Z1. Compruébala con un test.")
+    return {"threshold_hr": value, "source": source, "ranges": hr_zone_ranges(value), "warning": warning}
+
+
+def build_hr_zones(histogram, info):
+    """Zonas de una sesión para la página, o None."""
+    totals = hr_zone_seconds(histogram, info and info["threshold_hr"])
+    if totals is None:
+        return None
+    return [{"key": k, "zone": f"{HR_ZONE_LABELS[k]} ({info['ranges'][k]})", "seconds": totals[k]} for k in HR_ZONE_LABELS]
 
 
 def build_session_summary(messages, record_series, source_file, sport, power_curve, np_value, hrv_rmssd):
@@ -727,7 +783,8 @@ def compute_load(summary, settings):
     - Si tampoco hay FC de umbral: TRIMP de Banister con FC máx./reposo,
       escalado para que 100 ~ 1 h a umbral.
     En cinta se empieza por el pulso: la potencia que estima el reloj ahí no
-    es comparable con tu FTP, y solo se usa si no hay datos de pulso.
+    es comparable con tu FTP, y solo se usa si no hay datos de pulso. En el
+    entrenamiento cruzado solo vale el pulso: su potencia no es de carrera.
     """
     empty = {"tss": None, "intensity_factor": None, "tss_method": None}
     duration_s = summary.get("duration_s")
@@ -738,7 +795,7 @@ def compute_load(summary, settings):
 
     np_ = summary.get("normalized_power")
     by_power = empty
-    if th["ftp"] and np_:
+    if th["ftp"] and np_ and not cross_training.is_cross(summary):
         intensity = np_ / th["ftp"]
         by_power = {"tss": round(hours * intensity ** 2 * 100, 1),
                     "intensity_factor": round(intensity, 3),
@@ -767,12 +824,13 @@ def estimate_tss(summary, settings):
 
 def fill_device_thresholds(sessions):
     """Para sesiones sin umbrales del reloj (p. ej. subidas sin el original),
-    usa los de la sesión más cercana en fecha que sí los tenga."""
+    usa los de la carrera más cercana en fecha que sí los tenga."""
     keys = ("device_max_hr", "device_rest_hr", "device_threshold_hr", "device_ftp")
-    known = [(_parse_date(s.get("activity_date")), s) for s in sessions if s.get("device_max_hr")]
+    known = [(_parse_date(s.get("activity_date")), s) for s in sessions
+             if s.get("device_max_hr") and not cross_training.is_cross(s)]
     known = [(d, s) for d, s in known if d]
     for s in sessions:
-        if s.get("device_max_hr") or not known:
+        if not known or (s.get("device_max_hr") and not cross_training.is_cross(s)):
             continue
         d = _parse_date(s.get("activity_date"))
         if d is None:
@@ -921,41 +979,37 @@ def describe_load(point):
     return out
 
 
-def compute_weekly_summary(sessions):
+def compute_weekly_summary(sessions, settings):
     """Resumen por semana (lunes a domingo): sesiones, km, horas, TSS y
-    distribución de intensidad por FC (minutos en Z1-2 / Z3 / Z4-5)."""
+    distribución de intensidad por FC (minutos en Z1 / transición / Z2 / Z3)."""
     weeks = {}
+    sessions = fill_device_thresholds([dict(s) for s in sessions])
+    names = {"z1": "z1_min", "mid": "mid_min", "z2": "z2_min", "z3": "z3_min"}
     for s in sessions:
         day = _local_day(s.get("activity_date"))
         if day is None:
             continue
         monday = day - timedelta(days=day.weekday())
         w = weeks.setdefault(monday, {"week": monday.isoformat(), "sessions": 0, "km": 0.0, "hours": 0.0,
-                                      "tss": 0.0, "treadmill_km": 0.0, "low_min": 0.0, "mid_min": 0.0, "high_min": 0.0})
+                                      "tss": 0.0, "treadmill_km": 0.0, "cross_hours": 0.0, **dict.fromkeys(names.values(), 0.0)})
         w["sessions"] += 1
-        w["km"] += (s.get("distance_m") or 0) / 1000
+        if cross_training.is_cross(s):   # sus km no son de carrera
+            w["cross_hours"] += (s.get("duration_s") or 0) / 3600
+        else:
+            w["km"] += (s.get("distance_m") or 0) / 1000
         if treadmill.is_treadmill(s):
             w["treadmill_km"] += (s.get("distance_m") or 0) / 1000
         w["hours"] += (s.get("duration_s") or 0) / 3600
         w["tss"] += s.get("tss_estimate") or 0
-        zones = s.get("hr_zone_seconds")
-        if isinstance(zones, str):
-            try:
-                zones = json.loads(zones)
-            except ValueError:
-                zones = None
-        if zones and len(zones) >= 5:
-            w["low_min"] += (zones[0] + zones[1]) / 60
-            w["mid_min"] += zones[2] / 60
-            w["high_min"] += (zones[3] + zones[4]) / 60
+        zones = hr_zone_seconds(s.get("hr_seconds"), athlete_thresholds_for(s, settings)["threshold_hr"]) or {}
+        for key, secs in zones.items():
+            w[names[key]] += secs / 60
     out = []
     for monday in sorted(weeks):
         w = weeks[monday]
-        total = w["low_min"] + w["mid_min"] + w["high_min"]
+        total = sum(w[n] for n in names.values())
         out.append({
             **{k: round(v, 1) if isinstance(v, float) else v for k, v in w.items()},
-            "low_pct": round(w["low_min"] / total * 100) if total else None,
-            "mid_pct": round(w["mid_min"] / total * 100) if total else None,
-            "high_pct": round(w["high_min"] / total * 100) if total else None,
+            **{f"{k}_pct": round(w[n] / total * 100) if total else None for k, n in names.items()},
         })
     return out

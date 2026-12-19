@@ -44,17 +44,21 @@ Los datos del reloj nunca se sobrescriben: se ajustan al leerlos y al quitar
 la marca vuelven a ser los de antes.
 """
 
+import cross_training
+
 # Lo que el propio reloj llama cinta. «indoor_running» no está: también es la
 # pista cubierta, que no es una cinta.
 AUTO_SUB_SPORTS = {"treadmill", "virtual_activity"}
 # La sesión, en el historial, guarda estos datos de la marca
-MARK_FIELDS = ("sub_sport", "treadmill", "treadmill_distance_m", "treadmill_incline_pct")
+MARK_FIELDS = ("sub_sport", "treadmill", "treadmill_distance_m", "treadmill_incline_pct", "cross_kind")
 
 MIN_RATIO, MAX_RATIO = 0.5, 2.0   # distancia de la cinta / distancia del reloj
 
 
 def is_treadmill(session):
     """Manda lo que marcaste tú; si no marcaste nada, lo que diga el reloj."""
+    if cross_training.is_cross(session):
+        return False
     manual = session.get("treadmill")
     if manual is not None:
         return bool(manual)
@@ -62,7 +66,8 @@ def is_treadmill(session):
 
 
 def outdoor_only(sessions):
-    return [s for s in sessions if not is_treadmill(s)]
+    """Solo lo corrido fuera: ni cinta ni entrenamiento cruzado."""
+    return [s for s in sessions if not is_treadmill(s) and not cross_training.is_cross(s)]
 
 
 def raw(session):
@@ -90,6 +95,7 @@ def apply(session):
         session.clear()
         session.update(base)
     session["is_treadmill"] = is_treadmill(session)
+    session["cross"] = cross_training.label(session)   # para la página
     if not session["is_treadmill"]:
         return session
     factor = distance_factor(session)

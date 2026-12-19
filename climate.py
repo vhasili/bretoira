@@ -45,6 +45,7 @@ import requests
 
 import analysis
 import db
+import cross_training
 import treadmill
 import users
 
@@ -244,10 +245,14 @@ def session_weather(hourly, point, start, duration_s):
     return result
 
 
+def _indoors(session):
+    return treadmill.is_treadmill(session) or cross_training.is_indoor(session)
+
+
 def of(session):
     """Tiempo de la sesión si se puede usar: en cinta, el de la calle no vale."""
     weather = session.get("weather")
-    return weather if weather and weather.get("wbgt") is not None and not treadmill.is_treadmill(session) else None
+    return weather if weather and weather.get("wbgt") is not None and not _indoors(session) else None
 
 
 def explain(session):
@@ -323,8 +328,8 @@ def status():
     return {"enabled": enabled(), "running": st["running"], "error": st["error"],
             "read": st.get("read", 0), "to_read": st.get("to_read", 0),
             "with_weather": sum(1 for s in sessions if of(s)),
-            "no_place": sum(1 for s in sessions if s.get("weather_point") == {} and not treadmill.is_treadmill(s)),
-            "total": sum(1 for s in sessions if not treadmill.is_treadmill(s))}
+            "no_place": sum(1 for s in sessions if s.get("weather_point") == {} and not _indoors(s)),
+            "total": sum(1 for s in sessions if not _indoors(s))}
 
 
 def start(load_result, force=False):
@@ -342,7 +347,7 @@ def start(load_result, force=False):
 
 def _pending(sessions):
     return [s for s in sessions if not s.get("weather") and s.get("weather_point") != {}
-            and not treadmill.is_treadmill(s) and analysis._parse_date(s.get("activity_date"))]
+            and not _indoors(s) and analysis._parse_date(s.get("activity_date"))]
 
 
 def _new_sessions(st):

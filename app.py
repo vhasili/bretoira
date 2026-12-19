@@ -39,6 +39,7 @@ from pathlib import Path
 from flask import Flask, g, jsonify, redirect, render_template, request, send_file, url_for
 
 import analysis
+import cross_training
 import db
 import garmin_personal_api
 import garmin_sync
@@ -407,15 +408,14 @@ def parse_fit(file_stream, filename):
     record_series = analysis.enrich_record_series(record_series, sport)
     power_curve = analysis.compute_power_curve(record_series)
     np_value = analysis.compute_normalized_power(record_series)
-    hrv_rmssd = analysis.compute_hrv_rmssd(messages_out)
+    hrv_rmssd, hrv_bad_pct = analysis.compute_hrv(messages_out)
 
     settings = db.get_settings()
-    max_hr_setting = analysis._to_float(settings.get("max_hr"))
-    ftp_setting = analysis._to_float(settings.get("ftp"))
 
     session_summary = analysis.build_session_summary(
         messages_out, record_series, filename, sport, power_curve, np_value, hrv_rmssd
     )
+    session_summary["hrv_artifact_pct"] = hrv_bad_pct
     saved_sessions = db.list_sessions()
     # si la habías marcado como cinta (o corregido su distancia), se respeta
     saved = next((s for s in saved_sessions if _same_activity_start(s, session_summary)), {})
@@ -425,6 +425,8 @@ def parse_fit(file_stream, filename):
     if saved.get("rpe") is not None:
         session_summary["rpe"] = saved["rpe"] or None  # 0 = lo borraste tú
     session_summary["device_sex"] = session_summary["device_sex"] or _known_sex(saved_sessions)
+    if cross_training.is_cross(session_summary):  # sin umbrales propios: los de tu carrera más cercana
+        analysis.fill_device_thresholds([dict(s) for s in saved_sessions] + [session_summary])
     session_summary["trimp"] = analysis.compute_trimp(session_summary, settings)
     treadmill.apply(session_summary)
     treadmill.scale_records(record_series, treadmill.distance_factor(session_summary))
@@ -435,21 +437,14 @@ def parse_fit(file_stream, filename):
     session_summary["intensity_factor"] = load["intensity_factor"]
     session_summary["tss_method"] = load["tss_method"]
 
-    # Zonas: FC máxima / FTP de tu configuración; si no, los del reloj; y solo
-    # en último caso los de esta sesión (FC máx.) o la estimación (FTP).
-    hr_zones = analysis.build_hr_zones(
-        record_series,
-        max_hr_setting or session_summary.get("device_max_hr") or session_summary.get("max_hr"),
-    )
-    power_zones = analysis.build_power_zones(
-        record_series,
-        ftp_setting or session_summary.get("device_ftp") or session_summary.get("ftp_estimate_w"),
-    )
-    session_summary["hr_zone_seconds"] = [z["seconds"] for z in hr_zones] if hr_zones else None
+    # Tres zonas, según la FC de umbral de tu configuración o la del reloj.
+    session_summary["hr_seconds"] = analysis.hr_histogram(record_series)
+    hr_zones_info = analysis.threshold_hr_info(session_summary, saved_sessions, settings)
+    hr_zones = analysis.build_hr_zones(session_summary["hr_seconds"], hr_zones_info)
 
     historical_power_curve = analysis.compute_historical_power_curve(
         saved_sessions, power_curve, session_summary.get("activity_date"),
-        _power_window_days(settings), session_summary["is_treadmill"],
+        _power_window_days(settings), session_summary["is_treadmill"] or bool(session_summary["cross"]),
     )
     load_context = compute_load_context(session_summary, saved_sessions, settings)
 
@@ -474,9 +469,10 @@ def parse_fit(file_stream, filename):
         "historical_power_curve": historical_power_curve,
         "normalized_power": np_value,
         "hrv_rmssd_ms": hrv_rmssd,
+        "hrv_artifact_pct": hrv_bad_pct,
         "session_summary": session_summary,
         "hr_zones": hr_zones,
-        "power_zones": power_zones,
+        "hr_zones_info": hr_zones_info,
         "load_context": load_context,
         "settings_used": settings,
     }
@@ -1008,6 +1004,17 @@ def _refresh_old_json(result, session, sessions):
     else:
         summary["rpe"] = session.get("rpe") or None
     summary.update({k: session.get(k) for k in ("weather", "trimp", "device_sex")})
+    if summary.get("hrv_artifact_pct") is None:  # calculada sin descartar los latidos mal leídos
+        summary["hrv_rmssd_ms"], summary["hrv_artifact_pct"] = analysis.compute_hrv(result.get("messages") or [])
+    result.pop("power_zones", None)   # de versiones con otro sistema de zonas
+    summary["cross_kind"], summary["cross"] = session.get("cross_kind"), session.get("cross")
+    if summary["cross"]:
+        summary.update({k: session.get(k) for k in ("tss_estimate", "intensity_factor", "tss_method")})
+    summary["hr_seconds"] = session.get("hr_seconds") or analysis.hr_histogram(result.get("record_series") or [])
+    if session.get("hr_seconds") is None:
+        db.update_session(session["id"], {"hr_seconds": summary["hr_seconds"]})
+    result["hr_zones_info"] = analysis.threshold_hr_info(session, sessions, db.get_settings())
+    result["hr_zones"] = analysis.build_hr_zones(summary["hr_seconds"], result["hr_zones_info"])
     if not treadmill.is_treadmill(session) or summary.get("is_treadmill"):
         return
     summary.update({k: session.get(k) for k in (*treadmill.MARK_FIELDS, "tss_estimate", "intensity_factor", "tss_method")})
@@ -1121,7 +1128,7 @@ def mark_treadmill(session_id):
     session = next((s for s in db.list_sessions() if s["id"] == session_id), None)
     if session is None:
         return jsonify({"error": "No existe esa sesión en el historial."}), 404
-    if session.get("sport") not in analysis.RUNNING_SPORTS:
+    if session.get("sport") not in analysis.RUNNING_SPORTS or cross_training.is_cross(session):
         return jsonify({"error": "Solo se pueden marcar como cinta las sesiones de carrera o caminata."}), 400
     try:
         values = treadmill.validate(body)
@@ -1131,6 +1138,21 @@ def mark_treadmill(session_id):
     if real and watch and not treadmill.MIN_RATIO <= real / watch <= treadmill.MAX_RATIO:
         return jsonify({"error": f"El reloj midió {watch / 1000:.2f} km: revisa la distancia de la cinta."}), 400
     db.update_session(session_id, values)
+    store_recomputed_loads()
+    return jsonify(next(s for s in db.list_sessions() if s["id"] == session_id))
+
+
+@app.route("/api/sessions/<int:session_id>/cross", methods=["POST"])
+def mark_cross(session_id):
+    """Indica que la sesión fue elíptica, bici estática o cardio (vacío: lo que
+    diga el reloj). Recalcula la carga."""
+    if all(s["id"] != session_id for s in db.list_sessions()):
+        return jsonify({"error": "No existe esa sesión en el historial."}), 404
+    try:
+        value = cross_training.validate((request.get_json(silent=True) or {}).get("kind"))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    db.update_session(session_id, {"cross_kind": value})
     store_recomputed_loads()
     return jsonify(next(s for s in db.list_sessions() if s["id"] == session_id))
 
@@ -1357,7 +1379,8 @@ def get_load():
     return jsonify({
         "series": series,
         "today": {**today, "description": analysis.describe_load(today)} if today else None,
-        "weekly": analysis.compute_weekly_summary(sessions),
+        "weekly": analysis.compute_weekly_summary(sessions, db.get_settings()),
+        "hr_zones_info": _current_threshold_info(sessions),
         "sessions_total": len(sessions),
         "sessions_with_tss": sessions_with_tss,
         "sessions_missing_device_data": sum(1 for s in sessions if not s.get("device_max_hr")),
@@ -1367,6 +1390,12 @@ def get_load():
 # ---------------------------------------------------------------------------
 # Recalcular la carga de las sesiones guardadas
 # ---------------------------------------------------------------------------
+
+def _current_threshold_info(sessions):
+    """FC de umbral en uso hoy: la de tu configuración o la de tu última carrera."""
+    runs = [s for s in sessions if not cross_training.is_cross(s)] or sessions
+    return analysis.threshold_hr_info(runs[-1], sessions, db.get_settings()) if runs else None
+
 
 def store_recomputed_loads():
     """Recalcula TSS / IF de todas las sesiones con la configuración actual
@@ -1397,13 +1426,14 @@ def _backfill_status():
 
 def _backfill_job():
     """Relee el original de las sesiones a las que les faltan los umbrales del
-    reloj, las zonas de FC, el desacople o el RPE (guardadas con versiones anteriores),
+    reloj, las zonas de FC, el desacople, la HRV limpia o el RPE (guardadas con versiones anteriores),
     guarda esos datos y después recalcula el TSS de todas."""
     st = _backfill_status()
     try:
         sessions = db.list_sessions()
-        pending = [s for s in sessions if not s.get("device_max_hr") or s.get("hr_zone_seconds") is None
-                   or s.get("sub_sport") is None or s.get("device_sex") is None]
+        pending = [s for s in sessions if not s.get("device_max_hr") or s.get("hr_seconds") is None
+                   or s.get("sub_sport") is None or s.get("device_sex") is None
+                   or (s.get("hrv_rmssd_ms") and s.get("hrv_artifact_pct") is None)]
         st.update(running=True, done=0, total=len(pending), errors=[],
                   message="Releyendo los archivos originales…")
         downloader = garmin_sync._download if garmin_sync.connection() else None
@@ -1412,25 +1442,22 @@ def _backfill_job():
                 result, _origin = session_tools.load_full_result(s, _parse_upload, downloader)
                 summary = result.get("session_summary") or {}
                 messages = result.get("messages") or []
+                hrv, hrv_bad_pct = analysis.compute_hrv(messages)
                 device = analysis.device_thresholds(messages)
                 if result.get("record_series"):
                     dec = analysis.compute_decoupling(result["record_series"])
                 else:
                     dec = None
-                # zonas con la FC máxima correcta (tu configuración o la del reloj),
-                # no con la que traía un JSON viejo
-                max_hr = (analysis._to_float(db.get_settings().get("max_hr"))
-                          or summary.get("device_max_hr") or device["max_hr"] or summary.get("max_hr"))
-                zones = analysis.build_hr_zones(result.get("record_series") or [], max_hr)
                 db.update_session(s["id"], {
                     "device_max_hr": summary.get("device_max_hr") or device["max_hr"],
                     "device_rest_hr": summary.get("device_rest_hr") or device["rest_hr"],
                     "device_threshold_hr": summary.get("device_threshold_hr") or device["threshold_hr"],
                     "device_ftp": summary.get("device_ftp") or device["ftp"],
                     "decoupling_pct": summary.get("decoupling_pct", dec["pct"] if dec else None),
-                    "hr_zone_seconds": [z["seconds"] for z in zones] if zones else None,
+                    "hr_seconds": analysis.hr_histogram(result.get("record_series") or []),
                     "sub_sport": analysis.detect_sub_sport(messages),
                     "device_sex": summary.get("device_sex") or "",
+                    **({"hrv_rmssd_ms": hrv, "hrv_artifact_pct": hrv_bad_pct} if messages else {}),
                     "rpe": s["rpe"] if s.get("rpe") is not None else summary.get("rpe"),
                 })
             except Exception as e:

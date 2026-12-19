@@ -38,6 +38,7 @@ import re
 import threading
 import time
 
+import cross_training
 import db
 import garmin_personal_api
 import intervals_client
@@ -133,6 +134,11 @@ def is_running_activity(type_key):
     return "running" in t or t in ("virtual_run", "ultra_run", "run", "trailrun", "virtualrun")
 
 
+def is_training(a):
+    """Lo que se baja solo: carreras y entrenamiento cruzado de interior."""
+    return is_running_activity(a["type"]) or cross_training.is_sync_type(a["type"], a.get("trainer"))
+
+
 def _activity_id_from_source(source_file):
     m = re.match(r"^(icu_i?\d+|\d+)", source_file or "")
     return m.group(1) if m else None
@@ -168,7 +174,7 @@ def find_missing(only_running=True, start_date=None):
     all_acts = [a for a in listed if not a.get("unavailable")]
     saved = saved_activity_ids()
     candidates = [a for a in all_acts
-                  if not only_running or is_running_activity(a["type"])]
+                  if not only_running or is_training(a)]
     saved_sessions = db.list_sessions()
 
     def already_saved(a):
@@ -258,7 +264,7 @@ def _run(job, *args):
 
 def _auto_job(parse_upload, days):
     st = _state()["status"]
-    st["message"] = "Buscando carreras nuevas…"
+    st["message"] = "Buscando entrenamientos nuevos…"
     start = (datetime.date.today() - datetime.timedelta(days=days)).isoformat()
     found = find_missing(only_running=True, start_date=start)
     if found["unavailable"] and not found["total"]:
@@ -276,7 +282,7 @@ def _selected_job(parse_upload, activity_ids):
 
 
 def sync(parse_upload, days=SYNC_DAYS):
-    """Pasada automática: carreras de los últimos 'days' días que falten."""
+    """Pasada automática: carreras y entrenamiento cruzado de los últimos 'days' días que falten."""
     if connection() is None:
         return status()
     return _run(_auto_job, parse_upload, days)

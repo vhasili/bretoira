@@ -39,6 +39,7 @@ from pathlib import Path
 import analysis
 import climate
 import threshold
+import cross_training
 import treadmill
 import users
 
@@ -128,7 +129,7 @@ def load_full_result(session, parse_upload, download=None):
         with open(json_path, encoding="utf-8") as f:
             result = json.load(f)
         result.setdefault("session_summary", {k: v for k, v in treadmill.raw(session).items()
-                                              if k not in ("id", "is_treadmill")})
+                                              if k not in ("id", "is_treadmill", "cross")})
         result.setdefault("power_curve", session.get("power_curve") or [])
         return result, f"JSON exportado ({json_path.name})"
 
@@ -370,6 +371,8 @@ def decoupling(result):
 def similar_sessions(session, sessions, days=60):
     """Sesiones previas parecidas (mismo deporte, distancia ±25 %; las de cinta
     solo con las de cinta)."""
+    if cross_training.is_cross(session):
+        return []
     mine = treadmill.is_treadmill(session)
     me = analysis._parse_date(session.get("activity_date"))
     dist = session.get("distance_m") or 0
@@ -378,7 +381,7 @@ def similar_sessions(session, sessions, days=60):
         d = analysis._parse_date(s.get("activity_date"))
         if me is None or d is None or d >= me or (me - d).days > days:
             continue
-        if treadmill.is_treadmill(s) != mine or s.get("sport") != session.get("sport") or not s.get("distance_m") or not dist:
+        if cross_training.is_cross(s) or treadmill.is_treadmill(s) != mine or s.get("sport") != session.get("sport") or not s.get("distance_m") or not dist:
             continue
         if abs(s["distance_m"] - dist) / dist <= 0.25:
             out.append(s)
@@ -407,7 +410,7 @@ def _context(session, sessions, days=CONTEXT_DAYS):
             prev.append((d, s))
 
     def km_in(n_days):
-        return round(sum((s.get("distance_m") or 0) for d, s in prev if (me - d).days < n_days) / 1000, 1)
+        return round(sum((s.get("distance_m") or 0) for d, s in prev if (me - d).days < n_days and not cross_training.is_cross(s)) / 1000, 1)
 
     pmc_today = None
     pmc = analysis.compute_pmc([s for _, s in prev] + [session])
@@ -423,6 +426,7 @@ def _context(session, sessions, days=CONTEXT_DAYS):
             "date": (s.get("activity_date") or "")[:16],
             "sport": s.get("sport"),
             "treadmill": treadmill.is_treadmill(s),
+            "cross_training": cross_training.label(s),
             "wbgt_c": (climate.of(s) or {}).get("wbgt"),
             "distance_km": _r((s.get("distance_m") or 0) / 1000, 2),
             "duration_min": _r((s.get("duration_s") or 0) / 60, 0),
@@ -442,6 +446,12 @@ def _context(session, sessions, days=CONTEXT_DAYS):
 # JSON para la IA
 # ---------------------------------------------------------------------------
 
+ZONES_NOTE = (
+    "Para la intensidad usa SIEMPRE el sistema de 3 zonas de Luis del Águila, según la FC de umbral (no la máxima): "
+    "Z1 rodaje, hasta el 88 %; Z2 controlado, del 92 al 100 %; Z3 alta intensidad, por encima del 100 %. Entre el 88 y el "
+    "92 % hay una franja de transición que no es una zona. No uses sistemas de 5 ni de 7 zonas."
+)
+
 COACH_NOTES = (
     "Datos de UNA sesión de entrenamiento registrada con un reloj Garmin, anonimizados (sin nombres, "
     "lugares, coordenadas ni identificadores; la fecha es real), pensados para que una IA actúe como "
@@ -456,7 +466,7 @@ COACH_NOTES = (
     "la carga ese día: CTL (forma, 42 días), ATL (fatiga, 7 días), TSB (frescura con la que llegó = "
     "CTL - ATL del día anterior), ACWR (ATL/CTL; 0,8-1,3 óptimo, >1,5 riesgo), ramp (subida de CTL "
     "en 7 días), monotony y strain (Foster). TSS: 100 = 1 hora a umbral; intensity_factor = NP/FTP "
-    "o su equivalente por pulso. 'weather' = tiempo medio en la zona durante la sesión: wbgt (°C, "
+    "o su equivalente por pulso. " + ZONES_NOTE + " Tiempos en 'hr_zones_minutes' y FC de umbral en 'hr_zones_threshold_hr'. 'weather' = tiempo medio en la zona durante la sesión: wbgt (°C, "
     "0,7·húmeda natural + 0,2·globo + 0,1·seca), wet, globe, dry (°C), humidity (%), wind_kmh y solar (W/m²). trimp = TRIMP de Banister (carga por pulso); rpe = esfuerzo percibido, 1-10. "
     "'threshold_analysis' = respecto al ritmo umbral (pace): tiempo en 3 zonas por ritmo con su techo de pulso; blocks = tramos a ritmo "
     "constante con la FC media de cada mitad (diff 0-3 lpm: meseta, dentro del umbral; 4-7: algo por encima; 8 o más: claramente por "
@@ -468,6 +478,12 @@ TREADMILL_NOTE = (
     "Sesión en cinta (interior): el pulso y la duración son válidos; la potencia, el ritmo, la eficiencia y la "
     "biomecánica que estima el reloj en cinta no son comparables con los de correr fuera, no hay desnivel real y la "
     "carga se calcula por pulso. La distancia es la que marcó la cinta si se indica; si no, la estima el reloj."
+)
+
+
+CROSS_NOTE = (
+    "Entrenamiento cruzado (no es carrera): cuenta para la carga, calculada por pulso con la FC de umbral de carrera, y para "
+    "las horas y las zonas de pulso. Su distancia, potencia, cadencia y ritmo no son comparables con los de correr."
 )
 
 
@@ -511,6 +527,7 @@ def build_coach_json(result, session, sessions, settings):
             "date_local": s.get("activity_date"),
             "sport": s.get("sport") or result.get("sport"),
             "treadmill": treadmill_info(s),
+            "cross_training": {"type": cross_training.label(s), "note": CROSS_NOTE} if cross_training.is_cross(s) else None,
             "distance_km": _r((s.get("distance_m") or 0) / 1000, 2),
             "duration": _fmt_duration(s.get("duration_s")),
             "duration_s": _r(s.get("duration_s"), 0),
@@ -534,7 +551,6 @@ def build_coach_json(result, session, sessions, settings):
             "tss_estimate": s.get("tss_estimate"),
             "intensity_factor": s.get("intensity_factor"),
             "tss_method": s.get("tss_method"),
-            "hr_zone_seconds": s.get("hr_zone_seconds"),
             "weather": climate.of(s),
             "trimp": s.get("trimp"),
             "rpe_1_to_10": s.get("rpe") or None,
@@ -542,8 +558,8 @@ def build_coach_json(result, session, sessions, settings):
         "threshold_analysis": threshold_analysis(result, session, sessions, settings),
         "laps": extract_laps(result),
         "km_splits": km_splits(result),
+        "hr_zones_threshold_hr": (result.get("hr_zones_info") or {}).get("threshold_hr"),
         "hr_zones_minutes": [{"zone": z["zone"], "min": round(z["seconds"] / 60, 1)} for z in (result.get("hr_zones") or [])],
-        "power_zones_minutes": [{"zone": z["zone"], "min": round(z["seconds"] / 60, 1)} for z in (result.get("power_zones") or [])],
         "power_curve": result.get("power_curve") or s.get("power_curve") or [],
         "current_power_profile": {
             "window_days": hist.get("window_days"),
@@ -562,12 +578,14 @@ def build_coach_json(result, session, sessions, settings):
 # ---------------------------------------------------------------------------
 
 def _hr_zone_words(result):
-    zones = result.get("hr_zones") or []
+    zones, info = result.get("hr_zones") or [], result.get("hr_zones_info")
     total = sum(z["seconds"] for z in zones)
-    if not total:
-        return None, None
+    if not total or not info:
+        return None
     top = max(zones, key=lambda z: z["seconds"])
-    return top["zone"].split(" ")[0], round(top["seconds"] / total * 100)
+    shares = ", ".join(f"{z['seconds'] / total * 100:.0f} % en {z['zone']}" for z in zones if z["seconds"] / total >= 0.01)
+    return (f"Intensidad: sobre todo {top['zone'].split(' (')[0]}. Tiempo en las 3 zonas, según tu FC de umbral "
+            f"({info['threshold_hr']:.0f} lpm, {info['source']}): {shares}.")
 
 
 def explain_session(result, session, sessions, settings):
@@ -579,26 +597,36 @@ def explain_session(result, session, sessions, settings):
     enough_history = (hist.get("sessions_used") or 0) >= 3
     cp = (hist.get("critical_power") or {}).get("cp_w") if enough_history else None
     out = []
+    cross = cross_training.label(s)
 
     # --- qué hiciste ---
     dist_km = (s.get("distance_m") or 0) / 1000
     pace = _pace_from(s.get("distance_m"), s.get("duration_s"))
-    line = f"Hiciste {dist_km:.2f} km en {_fmt_duration(s.get('duration_s'))}"
+    line = (f"Entrenamiento cruzado ({cross.lower()}): {_fmt_duration(s.get('duration_s'))}" if cross
+            else f"Hiciste {dist_km:.2f} km en {_fmt_duration(s.get('duration_s'))}")
     on_treadmill = treadmill.is_treadmill(s)
     if on_treadmill:
         line += " en cinta"
-    if pace and _is_running(result):
+    if pace and _is_running(result) and not cross:
         line += f", a un ritmo medio de {pace} min/km"
     if s.get("avg_hr"):
         line += f", con FC media de {s['avg_hr']:.0f} lpm (máx. {s.get('max_hr') or 0:.0f})"
-    if s.get("avg_power"):
+    if s.get("avg_power") and not cross:
         line += f" y potencia media de {s['avg_power']:.0f} W"
         if s.get("normalized_power"):
             line += f" (normalizada {s['normalized_power']:.0f} W)"
     out.append(line + ".")
 
+    zones = _hr_zone_words(result)
+    if zones:
+        out.append(zones)
     if on_treadmill:
         out.extend(treadmill_lines(s))
+    if cross:
+        out.append("Cuenta para tu carga, tus horas y tus zonas de pulso, pero no para los kilómetros, las tendencias de carrera "
+                   "ni los ritmos del plan.")
+        if s.get("tss_estimate") is None:
+            out.append("No tiene carga porque falta el pulso, o tu FC de umbral y de reposo.")
 
     # --- carga de la sesión ---
     if s.get("tss_estimate") is not None:
@@ -620,28 +648,17 @@ def explain_session(result, session, sessions, settings):
         )
         out.extend(ctx.get("description") or [])
 
-    # --- intensidad ---
-    intensity = None
+    if cross:   # lo que sigue compara con tus carreras
+        if s.get("rpe"):
+            out.append(f"Esfuerzo percibido (RPE): {s['rpe']}/10.")
+        return out
+
+    # --- potencia ---
     if cp and s.get("normalized_power") and not on_treadmill:
-        intensity = s["normalized_power"] / cp
-        if intensity < 0.75:
-            kind = "suave (recuperación / rodaje muy tranquilo)"
-        elif intensity < 0.85:
-            kind = "aeróbica moderada (rodaje)"
-        elif intensity < 0.95:
-            kind = "de tempo (ritmo controlado pero exigente)"
-        elif intensity < 1.05:
-            kind = "cerca de tu umbral"
-        else:
-            kind = "por encima de tu umbral (series / esfuerzo muy intenso)"
         out.append(
-            f"Intensidad: tu potencia normalizada fue el {intensity * 100:.0f} % de tu Potencia Crítica "
-            f"actual ({cp:.0f} W, calculada con tus sesiones de las semanas previas): una sesión {kind}."
+            f"Tu potencia normalizada fue el {s['normalized_power'] / cp * 100:.0f} % de tu Potencia Crítica "
+            f"actual ({cp:.0f} W, calculada con tus sesiones de las semanas previas)."
         )
-    zone, pct = _hr_zone_words(result)
-    if zone:
-        hr_ref = f"FC máx. {th['max_hr']:.0f} lpm ({th['source']})" if th.get("max_hr") else "tu FC máxima"
-        out.append(f"Por pulso, pasaste la mayor parte del tiempo en {zone} ({pct} % del tiempo), según {hr_ref}.")
     if th.get("threshold_hr") and s.get("avg_hr"):
         rel = s["avg_hr"] / th["threshold_hr"] * 100
         out.append(f"Tu FC media fue el {rel:.0f} % de tu FC de umbral ({th['threshold_hr']:.0f} lpm).")

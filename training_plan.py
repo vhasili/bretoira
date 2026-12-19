@@ -42,6 +42,7 @@ import statistics
 from datetime import date, datetime, timedelta
 
 import analysis
+import cross_training
 import threshold
 import treadmill
 
@@ -134,7 +135,7 @@ def _interp(points, x):
 # ---------------------------------------------------------------------------
 
 def athlete_profile(sessions, settings, window_days=42):
-    running = [s for s in sessions if (s.get("sport") or "") in analysis.RUNNING_SPORTS]
+    running = [s for s in sessions if (s.get("sport") or "") in analysis.RUNNING_SPORTS and not cross_training.is_cross(s)]
     today = date.today()
 
     # relación velocidad / potencia (m/s por vatio)

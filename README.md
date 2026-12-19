@@ -12,11 +12,12 @@ Corre **en tu ordenador**: tus archivos se analizan en local y no se suben a nin
 
 ## Qué hace
 
-- **Análisis de cada sesión**: mapa, gráficos (FC, potencia, ritmo, cadencia corregida, altitud, tiempo de contacto, oscilación vertical, zancada, eficiencia aeróbica), zonas de pulso y de potencia, curva de potencia, vueltas y todos los datos del archivo en tablas. Incluye una **explicación en lenguaje claro** de la sesión.
+- **Análisis de cada sesión**: mapa, gráficos (FC, potencia, ritmo, cadencia corregida, altitud, tiempo de contacto, oscilación vertical, zancada, eficiencia aeróbica), 3 zonas de pulso, curva de potencia, vueltas y todos los datos del archivo en tablas. Incluye una **explicación en lenguaje claro** de la sesión.
 - **Historial y carga**: TSS, forma (CTL), fatiga (ATL), frescura (TSB), ACWR, rampa, monotonía y strain, volumen semanal, distribución de intensidad (80/20), Potencia Crítica y su evolución, curva de potencia actual, HRV, desacople aeróbico y deriva del tiempo de contacto.
 - **Calor (WBGT)**: el estrés térmico real de cada sesión (temperatura, humedad, viento y sol), con su nivel de riesgo y una calculadora para tus carreras.
 - **Ritmo umbral**: tres zonas por ritmo con el pulso como techo, prueba de meseta, esfuerzo percibido (RPE) y carga por pulso (TRIMP).
 - **Sesiones en cinta**: se reconocen o las marcas tú, y dejan de mezclarse con lo que corres fuera.
+- **Entrenamiento cruzado**: elíptica, bici estática y cardio cuentan para tu carga, por ejemplo si estás lesionado, sin mezclarse con lo que corres.
 - **Plan de entrenamiento**: según tu carrera objetivo (maratón, media, 10K, rápida o trail), la fecha, el tiempo que buscas, tus días disponibles y tu estado actual. Bretoira te propone los próximos 7 días, o le pides a una IA un plan de varias semanas y lo importas. Cada sesión viene en tramos con duración, ritmo y potencia, y se envía al **calendario de Garmin a través de intervals.icu**, desde donde llega a tu reloj.
 - **En el móvil**: app para Android que guarda tus sesiones y funciona sin el ordenador y sin internet. También desde el navegador (Android y iPhone), en el wifi de casa o con Tailscale.
 - **Otras marcas**: Apple Watch, Polar, Suunto, COROS, Amazfit, Huawei y Wahoo, a través de intervals.icu.
@@ -123,6 +124,7 @@ Desde entonces las carreras de los últimos 6 meses se bajan solas al abrir Bret
 
 - **Las que llegan desde Strava no se pueden bajar**: Strava no lo permite. Conecta el reloj directamente con intervals.icu.
 - Los datos dependen del reloj: puede que falten los umbrales, la HRV o la dinámica de carrera.
+- La HRV de cada sesión descarta los latidos mal leídos (más de un 20 % distintos de los de alrededor); si pasan del 5 %, esa sesión no entra en la tendencia. Las sesiones antiguas se corrigen con **«Recalcular carga»**.
 - También puedes arrastrar los `.fit` de cualquier marca.
 
 ### Conectar con Garmin Connect
@@ -156,6 +158,17 @@ De tu **ritmo umbral** (Historial → Tu configuración; si lo dejas vacío, se 
 | 2 · Controlado | Del umbral a 10 s/km más lento | Umbral y ritmo sostenido |
 | 3 · Fuerte | 5 s/km más rápido, o más | Series |
 
+Por **pulso** también hay tres zonas, según tu **FC de umbral** (la de Tu configuración o, si no, la del reloj), no según la máxima:
+
+| Zona | % de la FC de umbral |
+|---|---|
+| Z1 · Rodaje | Hasta el 88 % |
+| Transición | 88–92 % |
+| Z2 · Controlado | 92–100 % |
+| Z3 · Alta intensidad | Más del 100 % |
+
+Si cambias tu FC de umbral, cambian las zonas de todo el historial. Las sesiones guardadas con versiones anteriores se completan con **«Recalcular carga»**.
+
 Al abrir una sesión, la pestaña **Zonas** enseña:
 
 - **El pulso como techo**: cuánto tiempo pasaste en cada zona y cuánto por encima de su pulso.
@@ -166,6 +179,18 @@ Al abrir una sesión, la pestaña **Zonas** enseña:
 **RPE (1–10)**: si lo apuntas en un reloj Garmin al terminar, se lee solo; también puedes ponerlo o cambiarlo en la sesión. Para completar las sesiones ya guardadas, pulsa **«Recalcular carga»**.
 
 **TRIMP** (Banister): minutos × FCr × 0,64 × e^(k × FCr), con FCr = (FC media − reposo) / (máxima − reposo) y k = 1,92 en hombres y 1,67 en mujeres. El gráfico **4f** muestra su forma, fatiga y frescura, al lado de las del TSS.
+
+### Entrenamiento cruzado: elíptica, bici estática y cardio
+
+Se bajan solos al sincronizar, igual que las carreras, o los subes como cualquier archivo. Si los grabaste con otro perfil del reloj, abre la sesión y elige el tipo en **«¿Fue entrenamiento cruzado?»**.
+
+| | En una sesión de entrenamiento cruzado |
+|---|---|
+| Carga (TSS, TRIMP), forma, fatiga y frescura | Cuentan, calculadas por pulso |
+| Horas y zonas de pulso de la semana | Cuentan |
+| Kilómetros, potencia, eficiencia, técnica, HRV y ritmos del plan | No cuentan |
+
+Se usa tu FC de umbral **de carrera**. En la bici suele ser algo más baja, así que su carga puede quedar un poco corta. Sin datos de pulso no se puede calcular la carga. Que cuente para la carga no significa que puedas entrenar con una lesión: eso debe decidirlo un profesional.
 
 ### Sesiones en cinta
 
@@ -302,6 +327,7 @@ bretoira/
 ├── session_tools.py       ← sesiones guardadas: explicación y JSON para IA
 ├── climate.py             ← calor: índice WBGT y tiempo de cada sesión
 ├── threshold.py           ← ritmo umbral: 3 zonas, meseta de pulso y RPE
+├── cross_training.py      ← elíptica, bici estática y cardio
 ├── treadmill.py           ← sesiones en cinta: marca y ajustes
 ├── training_plan.py       ← plan de 7 días y exportación a Garmin
 ├── ai_prompt.py           ← prompts anonimizados para IA

@@ -36,6 +36,7 @@ from datetime import date, timedelta
 
 import analysis
 import climate
+import cross_training
 import session_tools
 import training_plan
 import treadmill
@@ -47,7 +48,7 @@ PRIVACY_NOTE = ("Los datos están anonimizados: no hay nombres, lugares, coorden
                 "las fechas sí son reales.")
 UNITS_NOTE = ("Unidades: distancias en km, ritmo en min/km, potencia de carrera en vatios, FC en latidos por "
               "minuto, cadencia en pasos por minuto (ambos pies). TSS: 100 = una hora a umbral; IF = potencia "
-              "normalizada / FTP (o su equivalente por pulso).")
+              "normalizada / FTP (o su equivalente por pulso). " + session_tools.ZONES_NOTE)
 
 
 # ---------------------------------------------------------------------------
@@ -69,6 +70,8 @@ def _sport(s):
 
 
 def _sport_of(s):
+    if cross_training.is_cross(s):
+        return f"{cross_training.label(s)} (cruzado)"
     return _sport(s.get("sport")) + (" en cinta" if treadmill.is_treadmill(s) else "")
 
 
@@ -144,11 +147,17 @@ def _load_block(point, title):
     return f"## {title}\n" + "\n".join(f"- {k}: {v}" for k, v in _load_lines(point))
 
 
+# Lo que en el entrenamiento cruzado no se puede comparar con correr
+_RUN_ONLY = ("distance_m", "avg_power", "normalized_power", "avg_cadence_total", "avg_stance_time", "decoupling_pct")
+
+
 def _session_row(s):
+    if cross_training.is_cross(s):
+        s = {**s, **dict.fromkeys(_RUN_ONLY)}
     d = _when(s)
     return [
         _date(d, with_time=True), _sport_of(s),
-        _f((s.get("distance_m") or 0) / 1000, 1), _f((s.get("duration_s") or 0) / 60, 0),
+        _f(s["distance_m"] / 1000 if s.get("distance_m") else None, 1), _f((s.get("duration_s") or 0) / 60, 0),
         _pace(s.get("distance_m"), s.get("duration_s")), _f(s.get("avg_hr"), 0), _f(s.get("avg_power"), 0),
         _f(s.get("normalized_power"), 0), _f(s.get("avg_cadence_total"), 0), _f(s.get("avg_stance_time"), 0),
         _f(s.get("tss_estimate"), 0), _f(s.get("intensity_factor"), 2), _f(s.get("decoupling_pct"), 1),
@@ -169,6 +178,8 @@ def _sessions_table(title, sessions):
     if not sessions:
         return None
     note = f"\n\n{TREADMILL_TABLE_NOTE}" if any(treadmill.is_treadmill(s) for s in sessions) else ""
+    if any(cross_training.is_cross(s) for s in sessions):
+        note += "\n\nNota sobre las sesiones «(cruzado)». " + session_tools.CROSS_NOTE
     return f"## {title}\n" + _table(SESSION_HEADERS, [_session_row(s) for s in sessions]) + note
 
 
@@ -245,31 +256,32 @@ def _session_detail(result, session, level="##", include_series=True):
         summary.insert(2, ("Cinta", f"inclinación {_f(incline, 1, ' %') if incline is not None else 'no indicada'}; distancia "
                                     f"{'según la cinta' if s.get('treadmill_distance_m') else 'estimada por el reloj'}. "
                                     + session_tools.TREADMILL_NOTE))
+    cross = cross_training.is_cross(s)
+    if cross:
+        keep = ("Fecha", "Deporte", "Duración", "FC", "TSS", "Carga", "Esfuerzo", "Calor")
+        summary = [(k, v) for k, v in summary if k.split(" ")[0] in keep]
+        summary.insert(2, ("Nota", session_tools.CROSS_NOTE))
     parts.append(f"{h} Resumen de la sesión\n" + "\n".join(f"- {k}: {v}" for k, v in summary))
     if not result or not result.get("messages"):
         parts.append("(De esta sesión solo hay resumen: no está disponible el archivo con vueltas y parciales.)")
         return parts
 
     laps = session_tools.extract_laps(result)
-    if laps:
+    if laps and not cross:
         parts.append(f"{h} Vueltas (laps del reloj)\n" + _table(
             ["Vuelta", "Distancia m", "Duración", "Ritmo /km", "FC media", "FC máx", "Pot. media W", "Pot. norm. W", "Cadencia", "GCT ms", "Desnivel +"],
             [[l["lap"], _f(l["distance_m"], 0), session_tools._fmt_duration(l["duration_s"]), l["pace_min_km"] or "—",
               _f(l["avg_hr"], 0), _f(l["max_hr"], 0), _f(l["avg_power_w"], 0), _f(l["normalized_power_w"], 0),
               _f(l["avg_cadence_spm"], 0), _f(l["avg_gct_ms"], 0), _f(l["ascent_m"], 0)] for l in laps]))
     splits = session_tools.km_splits(result)
-    if splits:
+    if splits and not cross:
         parts.append(f"{h} Parciales por kilómetro\n" + _table(
             ["Km", "Tiempo", "Ritmo /km", "FC media", "Pot. media W", "Cadencia", "Desnivel m"],
             [[k["km"], session_tools._fmt_duration(k["duration_s"]), k["pace_min_km"] or "—", _f(k["avg_hr"], 0),
               _f(k["avg_power_w"], 0), _f(k["avg_cadence_spm"], 0), _f(k["elevation_change_m"], 0)] for k in splits]))
-    zones = []
     if result.get("hr_zones"):
-        zones.append("Pulso: " + ", ".join(f"{z['zone']} {z['seconds'] / 60:.0f} min" for z in result["hr_zones"]))
-    if result.get("power_zones"):
-        zones.append("Potencia: " + ", ".join(f"{z['zone']} {z['seconds'] / 60:.0f} min" for z in result["power_zones"]))
-    if zones:
-        parts.append(f"{h} Tiempo en zonas (pulso por % de FC máxima; potencia por % de FTP)\n" + "\n".join(f"- {z}" for z in zones))
+        parts.append(f"{h} Tiempo en las 3 zonas de pulso (según la FC de umbral: {_f(result['hr_zones_info']['threshold_hr'], 0)} lpm)\n"
+                     + "\n".join(f"- {z['zone']}: {z['seconds'] / 60:.0f} min" for z in result["hr_zones"]))
     block = _threshold_block(result.get("threshold_analysis"), h)
     if block:
         parts.append(block)
@@ -405,12 +417,11 @@ def _state_blocks(sessions, settings, today):
     """Bloques de datos del estado general: umbrales, objetivo, carga de hoy,
     12 semanas, perfil de potencia y sesiones de las 6 semanas previas."""
     parts = []
-    running = [s for s in sessions if (s.get("sport") or "") in analysis.RUNNING_SPORTS]
+    running = [s for s in sessions if (s.get("sport") or "") in analysis.RUNNING_SPORTS and not cross_training.is_cross(s)]
     window = int(analysis._to_float(settings.get("power_window_days")) or 42)
     cp_info = analysis.compute_critical_power_history(running, window)
     cp = (cp_info.get("current") or {}).get("cp_w")
-    last = dict(sessions[-1]) if sessions else {}
-    analysis.fill_device_thresholds([last])
+    last = dict((running or sessions)[-1]) if sessions else {}
     th = analysis.athlete_thresholds_for(last, settings)
     parts.append(_athlete_block({"max_hr": th["max_hr"], "rest_hr": th["rest_hr"], "threshold_hr": th["threshold_hr"],
                                  "ftp_w": th["ftp"]}, cp))
@@ -422,12 +433,12 @@ def _state_blocks(sessions, settings, today):
     if series:
         parts.append(_load_block(series[-1], "Carga de entrenamiento hoy"))
 
-    weeks = analysis.compute_weekly_summary(sessions)[-12:]
+    weeks = analysis.compute_weekly_summary(sessions, settings)[-12:]
     if weeks:
-        rows = [[f"{_date(date.fromisoformat(w['week']))}", w["sessions"], _f(w["km"], 1), _f(w["hours"], 1),
-                 _f(w["tss"], 0), _f(w["low_pct"], 0), _f(w["mid_pct"], 0), _f(w["high_pct"], 0)] for w in weeks]
-        parts.append("## Resumen semanal (semana que empieza el lunes indicado; % del tiempo por intensidad de pulso)\n"
-                     + _table(["Semana del", "Sesiones", "Km", "Horas", "TSS", "% Z1-Z2", "% Z3", "% Z4-Z5"], rows))
+        rows = [[f"{_date(date.fromisoformat(w['week']))}", w["sessions"], _f(w["km"], 1), _f(w["hours"], 1), _f(w["cross_hours"], 1),
+                 _f(w["tss"], 0), *(_f(w[k], 0) for k in ("z1_pct", "mid_pct", "z2_pct", "z3_pct"))] for w in weeks]
+        parts.append("## Resumen semanal (semana que empieza el lunes indicado; % del tiempo por zona de pulso según la FC de umbral: Z1 hasta el 88 %, transición 88-92 %, Z2 92-100 %, Z3 por encima)\n"
+                     + _table(["Semana del", "Sesiones", "Km", "Horas", "Horas cruzado", "TSS", "% Z1", "% transición", "% Z2", "% Z3"], rows))
 
     if cp_info.get("best_curve"):
         parts.append(f"## Mejor potencia media por duración (últimos {window} días)\n" + _table(

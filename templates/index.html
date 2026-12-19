@@ -103,7 +103,7 @@
     </div>
     <div id="garminMissingPanel" class="garmin-missing hidden">
       <div class="missing-head">
-        <label><input type="checkbox" id="garminMissingAllTypes"> Incluir otros deportes (no solo carreras)</label>
+        <label><input type="checkbox" id="garminMissingAllTypes"> Incluir todos los deportes (no solo carrera, elíptica, bici estática y cardio)</label>
         <label><input type="checkbox" id="garminMissingAllHistory"> Buscar en todo el historial (por defecto, los últimos 6 meses)</label>
         <span id="garminMissingSummary" class="small"></span>
       </div>
@@ -175,6 +175,11 @@
 
   <section id="summaryCard" class="card hidden">
     <h2>Resumen</h2>
+    <div id="zoneStrip" class="zone-strip hidden">
+      <h3>Tus 3 zonas</h3>
+      <div id="zoneStripBar" class="zone-bar"></div>
+      <ul id="zoneStripLegend"></ul>
+    </div>
     <div id="explanationBox" class="explanation hidden">
       <h3>🧠 Explicación de la sesión</h3>
       <ul id="explanationList"></ul>
@@ -189,6 +194,15 @@
         <button type="submit" class="btn-secondary">Guardar datos de la cinta</button>
       </form>
       <span id="treadmillStatus" class="save-status" role="status"></span>
+    </div>
+    <div id="crossBox" class="treadmill-box pc-only">
+      <label><strong>¿Fue entrenamiento cruzado?</strong>
+        <select id="crossSelect">
+          <option id="crossAuto" value="">Lo que dice el reloj</option>
+          <option value="elliptical">Elíptica</option><option value="indoor_bike">Bici estática</option><option value="cardio">Cardio</option>
+        </select></label>
+      <span class="small muted-inline">Cuenta para la carga por pulso, pero no como carrera.</span>
+      <span id="crossStatus" class="save-status" role="status"></span>
     </div>
     <div id="rpeBox" class="treadmill-box pc-only">
       <label><strong>¿Cuánto te costó?</strong> Esfuerzo percibido (RPE)
@@ -251,7 +265,7 @@
             <li><b>Zona 2 · Controlado:</b> desde el umbral hasta 10 s/km más lento. Umbral y ritmo sostenido.</li>
             <li><b>Zona 3 · Fuerte:</b> 5 s/km más rápido que el umbral, o más. Series.</li>
           </ul>
-          <p class="small"><b>El pulso es un techo, no un objetivo:</b> si vas al ritmo de la zona pero pasas de su pulso, afloja. El techo de la zona 2 es tu FC de umbral; el de la zona 1 (89 % de esa FC) es orientativo.</p>
+          <p class="small"><b>El pulso es un techo, no un objetivo:</b> si vas al ritmo de la zona pero pasas de su pulso, afloja. El techo de la zona 2 es tu FC de umbral; el de la zona 1, el 88 %.</p>
           <p><b>Meseta de pulso</b>: en un tramo de unos 2 km o más a ritmo constante, cerca de tu umbral, sin cuestas y sin contar los 5 primeros minutos, se compara el pulso medio de las dos mitades.</p>
           <div class="table-scroll"><table class="data-table heat-table">
             <thead><tr><th>Subida</th><th>Significa</th><th>Ritmo umbral</th></tr></thead>
@@ -276,11 +290,23 @@
         </details>
       </div>
       <h3 style="margin-top:24px;">Zonas de frecuencia cardíaca</h3>
-      <div id="noHrZonesMsg" class="hidden muted">Configura tu FC máxima en la pestaña Historial para ver esto.</div>
+      <div id="noHrZonesMsg" class="hidden muted">Pon tu FC de umbral en la pestaña Historial para ver esto.</div>
+      <p id="hrZonesInfo" class="small"></p>
       <canvas id="hrZonesChart" height="70"></canvas>
-      <h3 style="margin-top:24px;">Zonas de potencia</h3>
-      <div id="noPowerZonesMsg" class="hidden muted">Configura tu FTP en la pestaña Historial (o deja que se estime desde la curva de potencia) para ver esto.</div>
-      <canvas id="powerZonesChart" height="70"></canvas>
+      <details class="fit-help">
+        <summary>Qué significa cada zona y cómo hallar tu FC de umbral</summary>
+        <div class="table-scroll"><table class="data-table heat-table">
+          <thead><tr><th>Zona</th><th>% de tu FC de umbral</th><th>Para qué</th></tr></thead>
+          <tbody>
+            <tr><td>Z1 · Rodaje</td><td>Hasta el 88 %</td><td>Rodajes, recuperación y tiradas largas</td></tr>
+            <tr><td>Transición</td><td>88–92 %</td><td>Franja de paso; no es un umbral aparte</td></tr>
+            <tr><td>Z2 · Controlado</td><td>92–100 %</td><td>Umbral y ritmo sostenido</td></tr>
+            <tr><td>Z3 · Alta intensidad</td><td>Más del 100 %</td><td>Series</td></tr>
+          </tbody>
+        </table></div>
+        <p><b>Test de 4 × 2000 m</b>: 15 minutos de calentamiento y cuatro repeticiones de 2000 m, la primera suave y cada una 15 s/km más rápida que la anterior, con 30 s de descanso andando o parado. Marca una vuelta en cada una.</p>
+        <p class="small">La última en la que el pulso se estabiliza, en vez de seguir subiendo, está en tu umbral o justo por debajo: su pulso es tu FC de umbral aproximada. Hazlo en llano, descansado y sin calor, y apúntala en Historial → Tu configuración. Si tienes algún problema de salud, consulta antes con tu médico. Los porcentajes son orientativos.</p>
+      </details>
     </div>
   </section>
 
@@ -576,9 +602,10 @@
         <div class="history-chart-block">
           <h4>4e. Distribución de intensidad por semana (por pulso)</h4>
           <canvas id="weeklyIntensityChart" height="70"></canvas>
+          <p id="hrZonesNote" class="small"></p>
           <p class="chart-caption">
-            <strong>Qué representa:</strong> porcentaje del tiempo de cada semana en intensidad baja (Z1–Z2), media (Z3) y alta (Z4–Z5), según tu FC máxima.
-            <strong>Cómo leerlo:</strong> la mayoría de los corredores de fondo mejoran con un reparto "polarizado" de alrededor de 80 % suave y 20 % intenso. Mucho tiempo en la zona media (Z3) todas las semanas suele dar fatiga sin tanta mejora.
+            <strong>Qué representa:</strong> porcentaje del tiempo de cada semana en cada una de las tres zonas de pulso, según tu FC de umbral: Z1 hasta el 88 %, Z2 del 92 al 100 % y Z3 por encima. En gris, la transición entre Z1 y Z2.
+            <strong>Cómo leerlo:</strong> la mayoría de los corredores de fondo mejoran con alrededor de un 80 % suave (Z1) y un 20 % más exigente (Z2 y Z3). Mucho gris suele indicar rodajes demasiado rápidos. En series cortas el pulso va con retraso, así que la Z3 sale menor de lo que fue.
           </p>
         </div>
 
@@ -594,8 +621,9 @@
         <div class="history-chart-block">
           <h4>5. Tendencia de HRV (variabilidad de la frecuencia cardíaca)</h4>
           <canvas id="hrvTrendChart" height="70"></canvas>
+          <p id="hrvNote" class="small hidden"></p>
           <p class="chart-caption">
-            <strong>Qué representa:</strong> medias móviles de 7 y 28 días de la HRV (RMSSD) calculada durante tus actividades grabadas.
+            <strong>Qué representa:</strong> medias móviles de 7 y 28 días de la HRV (RMSSD) calculada durante tus actividades grabadas. Se descartan los latidos mal leídos (los que se apartan más de un 20 % de los de alrededor), y la sesión entera si pasan del 5 %. Corriendo, lo normal son pocos milisegundos.
             <strong>Cómo leerlo:</strong> si la media de 7 días se mantiene cerca o por encima de la de 28 días, estás asimilando bien la carga. Si cae claramente por debajo durante varios días seguidos, puede ser señal de estrés del sistema nervioso autónomo o recuperación insuficiente — baja la intensidad unos días.
             <br><em>Ojo: esto NO es la HRV matinal en reposo que miden otras apps al despertar (esa requiere datos de sueño/bienestar que un archivo de actividad .fit no trae) — tampoco tenemos la FC en reposo diaria por el mismo motivo. Es la variabilidad calculada dentro de cada entrenamiento, útil igual como indicador relativo.</em>
           </p>

@@ -36,6 +36,7 @@ from datetime import timedelta
 
 import analysis
 import climate
+import cross_training
 import treadmill
 
 RUNNING = {"running", "trail_running", "track_running"}
@@ -44,7 +45,6 @@ DECOUPLING_LIMIT = 5.0
 
 # Límites de las zonas en s/km respecto al ritmo umbral (+ = más lento)
 Z1_FROM, Z2_TO, Z3_FROM = 45, 10, -5
-Z1_HR_OF_LTHR = 0.89        # techo de pulso orientativo de la zona 1
 
 MIN_BLOCK_M = 1900          # ~2000 m; con menos, el pulso aún está subiendo
 MIN_BLOCK_S = 360
@@ -110,7 +110,7 @@ def zone_limits(pace):
     """Filas (clave, nombre, ritmo más rápido, ritmo más lento, para qué)."""
     return [
         ("z1", "Zona 1 · Muy fácil", pace + Z1_FROM, None, "Rodajes, recuperación y tiradas largas"),
-        ("mid", "Entre zonas 1 y 2", pace + Z2_TO, pace + Z1_FROM, "Ni suave ni umbral: solo de paso"),
+        ("mid", "Transición", pace + Z2_TO, pace + Z1_FROM, "Ni suave ni umbral: solo de paso"),
         ("z2", "Zona 2 · Controlado", pace + Z3_FROM, pace + Z2_TO, "Umbral y ritmo sostenido"),
         ("z3", "Zona 3 · Fuerte", None, pace + Z3_FROM, "Series e intervalos (VO₂máx)"),
     ]
@@ -126,11 +126,12 @@ def zone_table(pace, threshold_hr=None, max_hr=None):
         else:
             text = f"{fmt_pace(fast)}–{fmt_pace(slow)}"
         ceiling = None
-        if threshold_hr and key in ("z1", "z2"):
-            ceiling = round(threshold_hr * (Z1_HR_OF_LTHR if key == "z1" else 1))
+        if threshold_hr and key != "z3":
+            ceiling = analysis.hr_zone_tops(threshold_hr)[key]
         elif key == "z3" and max_hr:
             ceiling = round(max_hr)
-        rows.append({"key": key, "label": label, "pace": text, "purpose": purpose, "hr_ceiling": ceiling})
+        rows.append({"key": key, "label": label, "pace": text, "purpose": purpose, "hr_ceiling": ceiling,
+                     "hr_range": analysis.hr_zone_ranges(threshold_hr)[key] if threshold_hr else None})
     return rows
 
 
@@ -279,7 +280,7 @@ def _pace_history(session, sessions, days=60):
     pace, mine, previous = secs / dist, treadmill.is_treadmill(session), []
     for s in sessions:
         when = analysis._parse_date(s.get("activity_date"))
-        if (when and me - timedelta(days=days) <= when < me and s.get("sport") == session.get("sport") and s.get("avg_hr")
+        if (not cross_training.is_cross(s) and when and me - timedelta(days=days) <= when < me and s.get("sport") == session.get("sport") and s.get("avg_hr")
                 and s.get("distance_m") and s.get("duration_s") and treadmill.is_treadmill(s) == mine
                 and abs(s["duration_s"] / s["distance_m"] - pace) <= 0.04 * pace):
             previous.append((when, s["avg_hr"]))
@@ -316,7 +317,7 @@ def _state(diff):
 def analyze(result, session, sessions, settings):
     """None si no es una sesión de carrera."""
     s = result.get("session_summary") or session
-    if (s.get("sport") or result.get("sport")) not in RUNNING:
+    if (s.get("sport") or result.get("sport")) not in RUNNING or cross_training.is_cross(s):
         return None
     th = analysis.athlete_thresholds_for(s, settings)
     on_treadmill = treadmill.is_treadmill(s)
@@ -423,9 +424,6 @@ def explain(a):
     total = sum(z["seconds"] for z in zones)
     if total:
         share = {z["key"]: z["seconds"] / total * 100 for z in zones}
-        names = {"z1": "muy fácil (Z1)", "mid": "entre Z1 y Z2", "z2": "controlado (Z2)", "z3": "fuerte (Z3)"}
-        out.append(f"Zonas por ritmo, con tu umbral {'' if a['pace_source'] == 'tuyo' else 'estimado '}en {a['pace']} min/km: "
-                   + ", ".join(f"{v:.0f} % {names[k]}" for k, v in share.items() if v >= 1) + ".")
         z1 = next((z for z in zones if z["key"] == "z1"), None)
         # tras una serie el pulso tarda en bajar: el techo solo dice algo en rodajes
         if z1 and share["z1"] >= 70 and z1["over_ceiling_pct"] is not None:

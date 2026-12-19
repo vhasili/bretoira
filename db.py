@@ -63,12 +63,15 @@ def _ensure_columns(conn):
         "intensity_factor": "REAL",
         "tss_method": "TEXT",
         "decoupling_pct": "REAL",
-        "hr_zone_seconds": "TEXT",
+        "hr_zone_seconds": "TEXT",  # 5 zonas por FC máxima, de versiones anteriores: ya no se usa
+        "hr_seconds": "TEXT",       # {pulso: segundos}
         "sub_sport": "TEXT",
         "treadmill": "INTEGER",  # 1 / 0 = lo marcaste tú; NULL = lo que diga el reloj
         "treadmill_distance_m": "REAL",
         "treadmill_incline_pct": "REAL",
+        "cross_kind": "TEXT",     # entreno cruzado indicado a mano (cross_training.py)
         "rpe": "INTEGER",         # esfuerzo percibido, 1-10 (del reloj o tuyo)
+        "hrv_artifact_pct": "REAL",  # latidos mal leídos; None = HRV calculada sin quitarlos
         "trimp": "REAL",
         "device_sex": "TEXT",     # solo para el TRIMP
         "weather": "TEXT",        # WBGT y tiempo que hacía (climate.py)
@@ -134,10 +137,10 @@ SESSION_FIELDS = [
     "device_max_hr", "device_rest_hr", "device_threshold_hr", "device_ftp",
     "intensity_factor", "tss_method", "decoupling_pct", "hr_zone_seconds",
     *treadmill.MARK_FIELDS, "weather", "weather_point",
-    "rpe", "trimp", "device_sex",
+    "rpe", "trimp", "device_sex", "hrv_artifact_pct", "hr_seconds",
 ]
 
-JSON_FIELDS = {"hr_zone_seconds", "weather", "weather_point"}
+JSON_FIELDS = {"hr_zone_seconds", "hr_seconds", "weather", "weather_point"}
 
 
 def _to_db(field, value):

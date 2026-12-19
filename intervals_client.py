@@ -164,7 +164,7 @@ def delete():
 ID_PREFIX = "icu_"
 OLDEST = "2000-01-01"
 MAX_FILE_BYTES = 200 * 1024 * 1024
-_FIELDS = "id,name,type,source,start_date_local,distance,moving_time"
+_FIELDS = "id,name,type,source,start_date_local,distance,moving_time,trainer"
 
 
 def _conf():
@@ -189,6 +189,7 @@ def list_activities(start_date=None):
             "activity_id": f"{ID_PREFIX}{a['id']}",
             "name": a.get("name"),
             "type": a.get("type"),
+            "trainer": a.get("trainer"),
             "start_local": a.get("start_date_local"),
             "distance_m": a.get("distance"),
             "duration_s": a.get("moving_time"),

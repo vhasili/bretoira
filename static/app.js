@@ -63,7 +63,6 @@ let chartInstance = null;
 let mapInstance = null;
 let powerCurveChartInstance = null;
 let hrZonesChartInstance = null;
-let powerZonesChartInstance = null;
 let historyCharts = {};
 let currentSettings = {};
 
@@ -405,7 +404,7 @@ async function searchGarminMissing() {
     const resp = await fetch(`/api/garmin/missing?all_types=${allTypes}&all_history=${allHistory}`);
     const data = await resp.json();
     if (!resp.ok) throw new Error(data.error || "No se pudo consultar tu cuenta.");
-    const what = allTypes === "1" ? "actividades" : "carreras";
+    const what = allTypes === "1" ? "actividades" : "carreras y entrenos cruzados";
     const since = data.since ? ` desde el ${new Date(data.since + "T12:00:00").toLocaleDateString("es-ES")}` : "";
     summary.textContent = `${data.source_name} tiene ${data.considered} ${what}${since} (de ${data.total} actividades en ese período): `
       + `${data.already_saved} ya están en tu historial, faltan ${data.missing.length}.`
@@ -551,7 +550,12 @@ function renderResults(data) {
   $("#noDataTablesMsg").classList.add("hidden");
 
   renderSummary(data);
+  renderZoneStrip(data);
   renderTreadmillBox(data);
+  const { cross, cross_kind } = data.session_summary || {};
+  $("#crossSelect").value = cross_kind || "";
+  $("#crossAuto").textContent = "Lo que dice el reloj" + (cross && !cross_kind ? ` (${cross})` : "");
+  $("#crossStatus").textContent = "";
   $("#rpeSelect").value = (data.session_summary || {}).rpe || "";
   $("#rpeStatus").textContent = "";
   renderMap(data);
@@ -559,6 +563,20 @@ function renderResults(data) {
   renderZones(data);
   renderPowerCurve(data);
   renderTables(data);
+}
+
+// Las 3 zonas de un vistazo, encima del resumen
+function renderZoneStrip(data) {
+  const zones = data.hr_zones || [], total = zones.reduce((n, z) => n + z.seconds, 0);
+  $("#zoneStrip").classList.toggle("hidden", !total);
+  if (!total) return;
+  $("#zoneStripBar").innerHTML = zones.map((z, i) => z.seconds
+    ? `<span style="flex:${z.seconds};background:${HR_ZONE_COLORS[i]}" title="${escHtml(z.zone)}"></span>` : "").join("");
+  $("#zoneStripLegend").innerHTML = zones.map((z, i) => {
+    const [name, range] = z.zone.replace(/\)$/, "").split(" (");
+    return `<li><span class="heat-dot" style="background:${HR_ZONE_COLORS[i]}"></span><b>${escHtml(name)}</b><br>
+      ${fmtDuration(z.seconds)} · ${fmtNum(z.seconds / total * 100, 0)} %<br><span class="small">${escHtml(range || "")}</span></li>`;
+  }).join("");
 }
 
 function renderSummary(data) {
@@ -570,7 +588,7 @@ function renderSummary(data) {
   const lc = data.load_context;
   const items = [
     [data.source_file, "Archivo"],
-    [escHtml(s.sport || "-") + (s.is_treadmill ? " (cinta)" : ""), "Deporte"],
+    [escHtml(s.cross || s.sport || "-") + (s.is_treadmill ? " (cinta)" : ""), "Deporte"],
     [fmtDuration(s.duration_s), "Duración"],
     [fmtDistance(s.distance_m), "Distancia"],
     [fmtNum(s.avg_hr, 0) + (s.avg_hr ? " bpm" : ""), "FC media"],
@@ -589,7 +607,7 @@ function renderSummary(data) {
     [s.rpe ? `${s.rpe}/10` : "-", "Esfuerzo percibido (RPE)"],
     [s.decoupling_pct != null ? fmtNum(s.decoupling_pct, 1) + " %" : "-", "Desacople aeróbico"],
     ...((data.threshold_analysis || {}).decoupling_pace_pct != null ? [[fmtNum(data.threshold_analysis.decoupling_pace_pct, 1) + " %", "Desacople por ritmo"]] : []),
-    ...(s.weather && !s.is_treadmill ? [[`<span class="heat-dot heat-${heatLevel(s.weather.wbgt)}"></span>${fmtNum(s.weather.wbgt, 1)} °C`, "Calor (WBGT)"]] : []),
+    ...(s.weather && !s.is_treadmill && !s.cross ? [[`<span class="heat-dot heat-${heatLevel(s.weather.wbgt)}"></span>${fmtNum(s.weather.wbgt, 1)} °C`, "Calor (WBGT)"]] : []),
     [lc ? fmtNum(lc.ctl, 0) : "-", "Forma ese día (CTL)"],
     [lc ? fmtNum(lc.atl, 0) : "-", "Fatiga ese día (ATL)"],
     [lc ? fmtSigned(lc.tsb) : "-", "Frescura al llegar (TSB)"],
@@ -598,7 +616,10 @@ function renderSummary(data) {
     [recordCount.toLocaleString("es-AR"), 'Puntos "record"'],
   ];
 
+  // en el entreno cruzado, los datos de carrera no significan nada
+  const runOnly = ["Distancia", "Potencia", "Cadencia", "GCT", "HRV", "FTP", "W'", "Desacople"];
   grid.innerHTML = items
+    .filter(([, label]) => !s.cross || !runOnly.some(p => label.startsWith(p)))
     .map(([value, label]) => `<div class="summary-item"><div class="value">${value}</div><div class="label">${label}</div></div>`)
     .join("");
 }
@@ -625,7 +646,7 @@ const HEAT_COLORS = { cold: "#60a5fa", lime: "#bef264", green: "#4ade80", yellow
 let weatherTimer = null;
 
 function renderHeatChart(sessions) {
-  const rows = sessions.filter(s => s.weather && !s.is_treadmill);
+  const rows = sessions.filter(s => s.weather && !s.is_treadmill && !s.cross);
   $("#wbgtChart").classList.toggle("hidden", !rows.length);
   if (!rows.length) return;
   historyCharts.wbgt = new Chart($("#wbgtChart"), {
@@ -709,7 +730,7 @@ const RUNNING_SPORTS = ["running", "walking", "hiking", "trail_running", "track_
 function renderTreadmillBox(data) {
   const s = data.session_summary || {};
   const on = !!s.is_treadmill;
-  $("#treadmillBox").classList.toggle("hidden", !RUNNING_SPORTS.includes(s.sport));
+  $("#treadmillBox").classList.toggle("hidden", !!s.cross || !RUNNING_SPORTS.includes(s.sport));
   $("#treadmillCheck").checked = on;
   $("#treadmillForm").classList.toggle("hidden", !on);
   $("#treadmillKm").value = s.treadmill_distance_m ? String(s.treadmill_distance_m / 1000).replace(".", ",") : "";
@@ -751,27 +772,30 @@ async function reopenSession(id, data) {
   return true;
 }
 
-$("#rpeSelect").addEventListener("change", async e => {
-  const data = currentData, select = e.target, status = $("#rpeStatus"), rpe = select.value;
+// Guarda el RPE o el tipo de entreno de la sesión abierta
+const saveSelect = (path, field, statusId, key) => async e => {
+  const data = currentData, select = e.target, status = $(statusId), value = select.value;
   if (!data) return;
   select.disabled = true;
   status.textContent = "Guardando…";
   try {
     const id = await ensureSaved(data);
-    const resp = await fetch(`/api/sessions/${id}/rpe`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rpe }),
+    const resp = await fetch(`/api/sessions/${id}/${path}`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ [field]: value }),
     });
     const result = await resp.json();
     if (!resp.ok) throw new Error(result.error || "No se pudo guardar.");
     if (await reopenSession(id, data)) status.textContent = "✅ Guardado";
     await loadHistory();
   } catch (err) {
-    if (currentData === data) select.value = (data.session_summary || {}).rpe || "";
+    if (currentData === data) select.value = (data.session_summary || {})[key] || "";
     status.textContent = "❌ " + err.message;
   } finally {
     select.disabled = false;
   }
-});
+};
+$("#rpeSelect").addEventListener("change", saveSelect("rpe", "rpe", "#rpeStatus", "rpe"));
+$("#crossSelect").addEventListener("change", saveSelect("cross", "kind", "#crossStatus", "cross_kind"));
 
 /* ---------------- Ritmo umbral ---------------- */
 function renderThreshold(a) {
@@ -787,8 +811,8 @@ function renderThreshold(a) {
   $("#thresholdSuggestion").classList.toggle("hidden", !sug);
   if (sug) $("#thresholdSuggestion span").textContent = `${sug.direction === "faster" ? "📈" : "📉"} Propuesta: ${sug.pace} min/km, porque ${sug.reason}.`;
   const total = a.zones.reduce((n, z) => n + z.seconds, 0);
-  $("#thresholdZones").innerHTML = !a.zones.length ? "" : `<table class="data-table"><thead><tr><th>Zona</th><th>Ritmo /km</th><th>Techo de pulso</th><th>Tiempo</th><th>Por encima del techo</th></tr></thead><tbody>${
-    a.zones.map(z => `<tr><td>${escHtml(z.label)}</td><td>${escHtml(z.pace)}</td><td>${z.hr_ceiling ? z.hr_ceiling + " lpm" : "-"}</td>
+  $("#thresholdZones").innerHTML = !a.zones.length ? "" : `<table class="data-table"><thead><tr><th>Zona</th><th>Ritmo /km</th><th>Pulso</th><th>Tiempo</th><th>Por encima del techo</th></tr></thead><tbody>${
+    a.zones.map(z => `<tr><td>${escHtml(z.label)}</td><td>${escHtml(z.pace)}</td><td>${escHtml(z.hr_range || "-")}</td>
       <td>${fmtDuration(z.seconds)}${total ? ` (${fmtNum(z.seconds / total * 100, 0)} %)` : ""}</td><td>${z.over_ceiling_pct != null ? z.over_ceiling_pct + " %" : "-"}</td></tr>`).join("")}</tbody></table>`;
   $("#thresholdBlocks").innerHTML = !a.blocks.length ? "" : `<h4>Tramos a ritmo constante</h4><table class="data-table"><thead><tr><th>Tramo</th><th>Ritmo /km</th><th>Pulso 1ª → 2ª mitad</th><th>Resultado</th></tr></thead><tbody>${
     a.blocks.map(b => `<tr><td>${fmtDistance(b.distance_m)}</td><td>${escHtml(b.pace)}</td><td>${b.hr_first} → ${b.hr_second} (${b.diff > 0 ? "+" : ""}${b.diff})</td>
@@ -999,24 +1023,27 @@ function renderChart(data) {
 }
 
 /* ---------------- Zonas (FC y potencia) ---------------- */
+const HR_ZONE_COLORS = ["#4ade80", "#94a3b8", "#facc15", "#ef4444"];   // Z1, transición, Z2, Z3
 function renderZones(data) {
   $("#zonesContent").classList.remove("hidden");
   renderThreshold(data.threshold_analysis);
 
   if (hrZonesChartInstance) { hrZonesChartInstance.destroy(); hrZonesChartInstance = null; }
-  if (powerZonesChartInstance) { powerZonesChartInstance.destroy(); powerZonesChartInstance = null; }
 
+  const hrInfo = data.hr_zones_info;
+  $("#hrZonesInfo").textContent = !hrInfo ? "" : `Según tu FC de umbral: ${fmtNum(hrInfo.threshold_hr, 0)} lpm (${hrInfo.source}).`
+    + (hrInfo.warning ? " ⚠️ " + hrInfo.warning : "");
   if (data.hr_zones && data.hr_zones.length) {
     $("#noHrZonesMsg").classList.add("hidden");
     $("#hrZonesChart").classList.remove("hidden");
     hrZonesChartInstance = new Chart($("#hrZonesChart"), {
       type: "bar",
       data: {
-        labels: data.hr_zones.map(z => z.zone),
+        labels: data.hr_zones.map(z => z.zone.replace(/\)$/, "").split(" (")),   // nombre y pulsaciones, en dos líneas
         datasets: [{
           label: "Minutos en zona",
           data: data.hr_zones.map(z => Math.round(z.seconds / 60 * 10) / 10),
-          backgroundColor: ["#93c5fd", "#4ade80", "#facc15", "#fb923c", "#ef4444"],
+          backgroundColor: HR_ZONE_COLORS,
         }],
       },
       options: { responsive: true, animation: false, plugins: { legend: { display: false } } },
@@ -1024,26 +1051,6 @@ function renderZones(data) {
   } else {
     $("#noHrZonesMsg").classList.remove("hidden");
     $("#hrZonesChart").classList.add("hidden");
-  }
-
-  if (data.power_zones && data.power_zones.length) {
-    $("#noPowerZonesMsg").classList.add("hidden");
-    $("#powerZonesChart").classList.remove("hidden");
-    powerZonesChartInstance = new Chart($("#powerZonesChart"), {
-      type: "bar",
-      data: {
-        labels: data.power_zones.map(z => z.zone),
-        datasets: [{
-          label: "Minutos en zona",
-          data: data.power_zones.map(z => Math.round(z.seconds / 60 * 10) / 10),
-          backgroundColor: ["#bbf7d0", "#86efac", "#fde047", "#fdba74", "#fca5a5", "#f87171", "#dc2626"],
-        }],
-      },
-      options: { responsive: true, animation: false, plugins: { legend: { display: false } } },
-    });
-  } else {
-    $("#noPowerZonesMsg").classList.remove("hidden");
-    $("#powerZonesChart").classList.add("hidden");
   }
 }
 
@@ -1395,7 +1402,8 @@ async function loadHistory() {
   renderLoadPanel(load);
   renderLoadCharts(load);
   renderCriticalPowerHistory(cpHistory);
-  renderHrvTrend(hrvTrend);
+  renderHrvTrend(hrvTrend, sessions);
+  renderHrZonesNote(load.hr_zones_info, sessions);
   renderHeatChart(sessions);
   checkWeather().catch(() => {});
 }
@@ -1432,7 +1440,25 @@ function renderPowerCurveBlocks(blocks) {
   });
 }
 
-function renderHrvTrend(trend) {
+function renderHrZonesNote(info, sessions) {
+  const old = sessions.filter(s => s.avg_hr && s.hr_seconds == null).length;
+  $("#hrZonesNote").textContent = (info
+    ? `FC de umbral en uso: ${fmtNum(info.threshold_hr, 0)} lpm (${info.source}). Z1 ${info.ranges.z1} · transición ${info.ranges.mid} · Z2 ${info.ranges.z2} · Z3 ${info.ranges.z3}.`
+      + (info.warning ? " ⚠️ " + info.warning : "")
+    : "Pon tu FC de umbral en Tu configuración para ver las tres zonas.")
+    + (old ? ` Faltan ${old} sesiones guardadas antes de este cambio: pulsa «Recalcular carga (TSS)»; solo se pueden completar las que tienen su archivo original.` : "");
+}
+
+function renderHrvTrend(trend, sessions) {
+  const old = sessions.filter(s => s.hrv_rmssd_ms && s.hrv_artifact_pct == null).length;
+  const anyClean = sessions.some(s => s.hrv_artifact_pct != null);
+  const note = !trend.length ? "Ninguna sesión guardada tiene HRV fiable. Para grabarla, activa en el reloj el registro de la variabilidad del pulso (HRV o VFC); con banda de pecho sale mucho mejor que con el sensor de muñeca."
+    : !old ? ""
+    : anyClean ? `${old} sesiones no salen: su HRV se calculó sin quitar los latidos mal leídos. Pulsa «Recalcular carga (TSS)»; las que no tengan su archivo original en este ordenador no se pueden corregir.`
+    : "Estos valores incluyen latidos mal leídos, que esconden la tendencia. Pulsa «Recalcular carga (TSS)» para corregirlos.";
+  $("#hrvNote").textContent = note;
+  $("#hrvNote").classList.toggle("hidden", !note);
+  $("#hrvTrendChart").classList.toggle("hidden", !trend.length);
   if (!trend.length) return;
   historyCharts.hrvTrend = new Chart($("#hrvTrendChart"), {
     type: "line",
@@ -1526,23 +1552,23 @@ function renderHistoryTable(sessions) {
     const tr = document.createElement("tr");
     tr.innerHTML = `
       <td><input type="checkbox" class="session-select" value="${s.id}" aria-label="Elegir esta sesión para el prompt" ${selectedSessionIds.has(String(s.id)) ? "checked" : ""}></td>
-      <td>${s.activity_date ? s.activity_date.substring(0, 10) : "-"}${s.is_treadmill ? ' <span class="treadmill-badge">cinta</span>' : ""}</td>
+      <td>${s.activity_date ? s.activity_date.substring(0, 10) : "-"}${s.is_treadmill ? ' <span class="treadmill-badge">cinta</span>' : s.cross ? ` <span class="treadmill-badge">${escHtml(s.cross.toLowerCase())}</span>` : ""}</td>
       <td><button data-id="${s.id}" class="btn-secondary view-session-btn" title="Ver el análisis completo y la explicación">Ver</button></td>
       <td class="wide-only">${escHtml(s.source_file || "-")}</td>
-      <td class="wide-only">${escHtml(s.sport || "-")}</td>
-      <td class="treadmill-col">${RUNNING_SPORTS.includes(s.sport) ? `<input type="checkbox" class="treadmill-toggle" data-id="${s.id}" aria-label="Sesión en cinta" ${s.is_treadmill ? "checked" : ""}>` : ""}</td>
+      <td class="wide-only">${escHtml(s.cross || s.sport || "-")}</td>
+      <td class="treadmill-col">${RUNNING_SPORTS.includes(s.sport) && !s.cross ? `<input type="checkbox" class="treadmill-toggle" data-id="${s.id}" aria-label="Sesión en cinta" ${s.is_treadmill ? "checked" : ""}>` : ""}</td>
       <td>${fmtDuration(s.duration_s)}</td>
-      <td>${fmtDistance(s.distance_m)}</td>
+      <td>${s.cross ? "-" : fmtDistance(s.distance_m)}</td>
       <td>${fmtNum(s.avg_hr, 0)}</td>
-      <td>${s.avg_power ? fmtNum(s.avg_power, 0) + " W" : "-"}</td>
-      <td>${s.aerobic_efficiency_avg ? fmtNum(s.aerobic_efficiency_avg, 2) : "-"}</td>
-      <td>${s.hrv_rmssd_ms ? fmtNum(s.hrv_rmssd_ms, 1) : "-"}</td>
+      <td>${s.avg_power && !s.cross ? fmtNum(s.avg_power, 0) + " W" : "-"}</td>
+      <td>${s.aerobic_efficiency_avg && !s.cross ? fmtNum(s.aerobic_efficiency_avg, 2) : "-"}</td>
+      <td>${s.hrv_rmssd_ms && !s.cross ? fmtNum(s.hrv_rmssd_ms, 1) : "-"}</td>
       <td title="${escHtml(s.tss_method || "")}">${s.tss_estimate ? fmtNum(s.tss_estimate, 0) : "-"}</td>
       <td>${s.trimp ? fmtNum(s.trimp, 0) : "-"}</td>
       <td>${s.rpe || "-"}</td>
       <td>${s.intensity_factor ? fmtNum(s.intensity_factor, 2) : "-"}</td>
-      <td>${s.decoupling_pct != null ? fmtNum(s.decoupling_pct, 1) + " %" : "-"}</td>
-      <td>${s.weather && !s.is_treadmill ? `<span class="heat-dot heat-${heatLevel(s.weather.wbgt)}"></span>${fmtNum(s.weather.wbgt, 0)} °C` : "-"}</td>
+      <td>${s.decoupling_pct != null && !s.cross ? fmtNum(s.decoupling_pct, 1) + " %" : "-"}</td>
+      <td>${s.weather && !s.is_treadmill && !s.cross ? `<span class="heat-dot heat-${heatLevel(s.weather.wbgt)}"></span>${fmtNum(s.weather.wbgt, 0)} °C` : "-"}</td>
       <td><button data-id="${s.id}" class="btn-secondary ai-prompt-btn" title="Prompt anónimo con los datos de esta sesión para pegar en una IA">Prompt IA</button></td>
       <td><button data-id="${s.id}" class="btn-secondary coach-json-btn" title="JSON compacto para pasarle a una IA entrenadora">JSON IA</button></td>
       <td><button data-id="${s.id}" class="btn-secondary delete-session-btn">Borrar</button></td>
@@ -1860,6 +1886,7 @@ function renderLoadCharts(load) {
           { type: "bar", label: "Km en cinta", data: weeks.map(w => w.treadmill_km), backgroundColor: "#f0b27a", yAxisID: "y", stack: "km" },
         ] : [{ type: "bar", label: "Km", data: weeks.map(w => w.km), backgroundColor: "#93c5fd", yAxisID: "y" }]),
         { type: "line", label: "TSS", data: weeks.map(w => w.tss), borderColor: "#dc2626", backgroundColor: "#dc2626", tension: 0.2, yAxisID: "y1" },
+        ...(weeks.some(w => w.cross_hours) ? [{ type: "bar", label: "Horas de entreno cruzado", data: weeks.map(w => w.cross_hours || null), backgroundColor: "#c4b5fd", yAxisID: "y2" }] : []),
         { type: "line", label: "Horas", data: weeks.map(w => w.hours), borderColor: "#16a34a", backgroundColor: "#16a34a", borderDash: [4, 3], tension: 0.2, yAxisID: "y2" },
       ],
     },
@@ -1878,9 +1905,10 @@ function renderLoadCharts(load) {
     data: {
       labels: weekLabels,
       datasets: [
-        { label: "Baja (Z1–Z2)", data: weeks.map(w => w.low_pct), backgroundColor: "#86efac" },
-        { label: "Media (Z3)", data: weeks.map(w => w.mid_pct), backgroundColor: "#fde047" },
-        { label: "Alta (Z4–Z5)", data: weeks.map(w => w.high_pct), backgroundColor: "#f87171" },
+        { label: "Z1 · Rodaje", data: weeks.map(w => w.z1_pct), backgroundColor: HR_ZONE_COLORS[0] },
+        { label: "Transición", data: weeks.map(w => w.mid_pct), backgroundColor: HR_ZONE_COLORS[1] },
+        { label: "Z2 · Controlado", data: weeks.map(w => w.z2_pct), backgroundColor: HR_ZONE_COLORS[2] },
+        { label: "Z3 · Alta intensidad", data: weeks.map(w => w.z3_pct), backgroundColor: HR_ZONE_COLORS[3] },
       ],
     },
     options: {
@@ -1930,12 +1958,14 @@ function renderHistoryCharts(sessions, pmc) {
   };
   // En cinta el reloj no mide igual la potencia ni la técnica: esas sesiones no
   // se dibujan en las tendencias (la línea une las de fuera).
-  const outdoor = key => sessions.map(s => (s.is_treadmill ? null : s[key]));
+  const outdoor = key => sessions.map(s => (s.is_treadmill || s.cross ? null : s[key]));
+  const runs = key => sessions.map(s => (s.cross ? null : s[key]));
+  const nCross = sessions.filter(s => s.cross).length;
   const nTreadmill = sessions.filter(s => s.is_treadmill).length;
-  $("#treadmillHistoryNote").classList.toggle("hidden", !nTreadmill);
-  $("#treadmillHistoryNote").textContent = nTreadmill
-    ? `${nTreadmill === 1 ? "1 sesión en cinta cuenta" : `${nTreadmill} sesiones en cinta cuentan`} para la carga, el pulso y los kilómetros, pero no para la potencia, la eficiencia, la técnica ni los ritmos del plan.`
-    : "";
+  $("#treadmillHistoryNote").classList.toggle("hidden", !nTreadmill && !nCross);
+  $("#treadmillHistoryNote").textContent = (nTreadmill
+    ? `${nTreadmill === 1 ? "1 sesión en cinta cuenta" : `${nTreadmill} sesiones en cinta cuentan`} para la carga, el pulso y los kilómetros, pero no para la potencia, la eficiencia, la técnica ni los ritmos del plan. `
+    : "") + (nCross ? `${nCross === 1 ? "1 sesión de entrenamiento cruzado cuenta" : `${nCross} sesiones de entrenamiento cruzado cuentan`} para la carga, las horas y las zonas de pulso, pero no para los kilómetros ni las tendencias de carrera.` : "");
 
   historyCharts.eff = new Chart($("#effHistoryChart"), {
     type: "line",
@@ -1955,8 +1985,8 @@ function renderHistoryCharts(sessions, pmc) {
     data: {
       labels,
       datasets: [
-        { label: "FC media", data: sessions.map(s => s.avg_hr), borderColor: "#dc2626", backgroundColor: "#dc2626", tension: 0.2 },
-        { label: "FC máxima", data: sessions.map(s => s.max_hr), borderColor: "#f87171", backgroundColor: "#f87171", tension: 0.2, borderDash: [5, 3] },
+        { label: "FC media", data: runs("avg_hr"), borderColor: "#dc2626", backgroundColor: "#dc2626", tension: 0.2 },
+        { label: "FC máxima", data: runs("max_hr"), borderColor: "#f87171", backgroundColor: "#f87171", tension: 0.2, borderDash: [5, 3] },
       ],
     },
     options: commonOpts,
@@ -2143,8 +2173,8 @@ function renderPlan(plan) {
       <td class="num">${z.pace[0] ? `${z.pace[1]}–${z.pace[0]}` : "-"}</td></tr>`).join("")
   }</tbody></table>` + ((plan.threshold_zones || []).length ? `
     <h4>Las 3 zonas, desde tu ritmo umbral${a.threshold_pace ? ` (${escHtml(a.threshold_pace)} min/km, ${a.threshold_pace_source === "tuyo" ? "el tuyo" : "estimado"})` : ""}</h4>
-    <div class="table-scroll"><table class="data-table"><thead><tr><th>Zona</th><th>Ritmo /km</th><th>Techo de pulso</th><th>Para qué</th></tr></thead><tbody>${
-    plan.threshold_zones.filter(z => z.key !== "mid").map(z => `<tr><td>${escHtml(z.label)}</td><td class="num">${escHtml(z.pace)}</td><td class="num">${z.hr_ceiling ? z.hr_ceiling + " lpm" : "-"}</td><td>${escHtml(z.purpose)}</td></tr>`).join("")
+    <div class="table-scroll"><table class="data-table"><thead><tr><th>Zona</th><th>Ritmo /km</th><th>Pulso</th><th>Para qué</th></tr></thead><tbody>${
+    plan.threshold_zones.filter(z => z.key !== "mid").map(z => `<tr><td>${escHtml(z.label)}</td><td class="num">${escHtml(z.pace)}</td><td class="num">${escHtml(z.hr_range || "-")}</td><td>${escHtml(z.purpose)}</td></tr>`).join("")
   }</tbody></table></div><p class="small">El pulso es un techo, no un objetivo: si lo pasas, afloja aunque vayas al ritmo previsto.</p>` : "");
 
   $("#planDisclaimer").textContent = plan.disclaimer || "";
